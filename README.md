@@ -1,14 +1,14 @@
-# kartsearch
+# MarioKart-TAS-improver
 
-A tool that looks for fast time-trial races in Super Mario Kart (SNES) on your own computer. Your graphics card tries millions of drives, and only the unmodified game in the emulator says which ones count. It needs no online service.
+A tool that helps to solve for fast time-trial races in Super Mario Kart (SNES) on your own computer. It has it's own version of the physics engine to try millions of changes and figure out which ones make the run faster.
 
 ## What you need
 
 - Windows.
 - An Nvidia graphics card with a current driver (tested with 621.47; older ones are not tested). No CUDA toolkit is needed. Without one you can judge, watch and compare runs, but not search.
-- 64-bit Python 3.12 ([python.org](https://www.python.org/downloads/)). `start.cmd` also takes 3.13 and 3.14, which are not tested.
-- Your own ROM of Super Mario Kart, **US version**, not zipped (`.sfc` or `.smc`). The tool comes without the game.
-- [BizHawk 2.11.1](https://github.com/TASEmulators/BizHawk/releases/tag/2.11.1), unzipped unchanged into a folder of its own, with the Windows components that BizHawk itself asks for. Other versions are refused.
+- 64-bit Python 3.12 ([python.org](https://www.python.org/downloads/)). `start.cmd` also takes 3.13 and 3.14, which probably work, too.
+- Your own ROM of Super Mario Kart, **US version**, not zipped (`.sfc` or `.smc`). The tool comes _without_ the game..
+- [BizHawk 2.11.1](https://github.com/TASEmulators/BizHawk/releases/tag/2.11.1), unzipped unchanged into a folder of its own, with the Windows components that BizHawk itself asks for. Other versions are not supported.
 
 ## How to start
 
