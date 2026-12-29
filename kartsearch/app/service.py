@@ -893,7 +893,8 @@ class Tool:
         return None
 
     def _matches(self, p: store.Project, map_: str, driver: str, laps: int) -> None:
-        if (map_, driver, laps) != (p.info["map"], p.info["driver"], p.info["laps"]):
+        same_kind = maps.DRIVERS[driver].kind == maps.DRIVERS[p.info["driver"]].kind
+        if map_ != p.info["map"] or not same_kind or laps != p.info["laps"]:
             raise Problem("other-race", f"This run is {maps.MAPS[map_].name} with {maps.DRIVERS[driver].name}, {laps} laps; the project is {maps.MAPS[p.info['map']].name} with "
                           f"{maps.DRIVERS[p.info['driver']].name}, {p.info['laps']} laps. Make a project for it on the Choose page")
 
@@ -915,7 +916,10 @@ class Tool:
 
     def _upload_run(self, p: store.Project, run: runs.Run, source: str) -> dict:
         self._matches(p, run.map, run.driver, run.laps)
-        run = replace(run, source=source)
+        if run.driver != p.info["driver"]:
+            run = runs.Run(run.map, p.info["driver"], run.laps, run.countdown, run.buttons, [], source=source, wait=run.wait)
+        else:
+            run = replace(run, source=source)
         if not self._known(p, run.id):
             p.hold(run)
         try:
@@ -939,7 +943,7 @@ class Tool:
             except ValueError as error:
                 raise Problem("bad-movie", str(error)) from None
             self._matches(p, race["map"], race["driver"], p.info["laps"])
-            run = runs.Run(race["map"], race["driver"], p.info["laps"], race["countdown"], race["buttons"], [], source="BizHawk movie")
+            run = runs.Run(race["map"], p.info["driver"], p.info["laps"], race["countdown"], race["buttons"], [], source="BizHawk movie")
             run = self._same_race(p, run, race["frames"]) or run
             if not self._known(p, run.id):
                 p.hold(run)
