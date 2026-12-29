@@ -1,0 +1,29 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "kartsearch"
+version = "0.1.0"
+description = "Looks for fast time-trial races in Super Mario Kart (SNES) on your own computer"
+readme = "README.md"
+license = "Apache-2.0"
+license-files = ["LICENSE", "kartsearch/app/static/*LICENSE.txt", "kartsearch/app/static/*OFL.txt"]
+requires-python = ">=3.12,<3.15"
+dependencies = ["numpy==2.3.5", "pillow==12.0.0", "cupy-cuda12x[ctk]==14.2.0"]  # every version that was tested: requirements.txt
+
+[project.optional-dependencies]
+test = ["pytest"]
+
+[project.scripts]
+kartsearch = "kartsearch.app.__main__:main"
+
+[tool.setuptools.packages.find]
+include = ["kartsearch*"]
+
+[tool.setuptools.package-data]
+"*" = ["*.h", "*.lua", "*.json"]
+"kartsearch.app" = ["static/*.css", "static/*.js", "static/*.woff2", "static/SHADCN-LICENSE.txt", "static/SOURCE-SANS-3-OFL.txt"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

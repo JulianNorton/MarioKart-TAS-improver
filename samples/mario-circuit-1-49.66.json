@@ -1,0 +1,59 @@
+{
+ "map": "mc1",
+ "driver": "dkjr",
+ "laps": 5,
+ "countdown": "eNpjYCAEGOkGWLECUQAlxADu",
+ "buttons": "eNptVl2T2jgQlC6ai5QnqEMQhZd1nXVExZMr1noV////le6RMWzVCTD+Ard6uns0/30+51vO1VXnsjiRU/qR2vePeXZzLWOsQ0lrlDpMJdeaayzWhhZ+Ty3FWluMLbWUUsPFGGNqa4oNI9fCY9xSWku15aW0gn/g7bhQ+Ivxu3PeWmuMsd56bp3V4QAEB4JDESMiwTtjm+Rf2HU4492nIfoCeHEeex53OINdWe6ltqV6Qyi3BRNdlppvtdabjpzXDX/BtmaAxRw4D8wuRZyqrX4T7wNg4tnGSofoPf7dm+D2J+/DLaQikxDlJGcSEXOUHCSUUnwEbwWA+LiVbIGasi4rt21deSoRU8tlBW25AfJtJADngrIhJgQfnCF9Fsc2OFCEi4AJKp3HG3R68ODwsR1g54pfM+DFyvIoSmwyN5hzjqOEaRpsDLd/vxlJTc7nC8b5Arru63q/F2C8tnZNG3gdugt249pi+8CDUSNDfKAMtQysCCFIr9ezdP3ERp17wMSXDZgC5kl9QBuBGx08dHaK9cgxYeiXTHWQimf6X4QCGHhHnRZAUXeoKg5wmhMl3rpCpwVc6O2oRqck1sujrnz5XmEH5YFgLcETP44xwfd59mGn+ClL1TbxgghywapRRMaOoeRhwmuQr/rL3CZs4RfIApD6YGkgy5xbSVAQjngWxcKlVAz+T4dWIHNqbaWmrqgSanS9wo6oU3m/qKEM0INHflsUBygs6IWKAjSEeXmCEyLGIRQUcDf0A0tBYLjGj/TyKTG7pKpC3RGDQGDFq0SgOoLWEJMZ+5R+vqFKNf14v1B5UDtlr6Or/mW0S7ycrYCuYADO4wNEHpICpzvZu3bc4+N3K+47XTWcAkyBfzCBFJCFgX93rLbao23WTiEehyHhQIZjnY5pivN4OFA3pVSi4gQhlxUBR9r1GFEBUyNrWr0wR+BsFJJ5maCohuPTpnVxT9ju5b0jRnBBUa6O9VVROjXp1YbCoaXAsPRdYMhOzAQeOFq4IUxp0j8r1FNl6qIOKu22FYl4ie8ce0gz2CEon23O0yOREu5LEBF9zjLR4lc9c78YT9nTkfQokCnvhmbxGuphsyolZ2Ui19ZRVUYVhpDCTOAP6FHv3tjZWFDTdmTLtpsp/wTi85cv6att2U3j20+8jfnp53nEqMzzZyalRzSt6bo25Na9rbcl4olQNSMcylJWRRFvenH/O+Tx3pK0Rxu9TVfDT2xfEJUG79uU7YBCgOxhwM4QAjQ1WMYVXDGcjPuLfCdiLCqUXpt2pZwQR1AMpFQYS+r+hWmWaCntSpFh8Cr+p3qCaEwFQS0Ms8owuEBvncfgPyVv/31QY5AAxq3vDdlSUJhk8cfIKeCRoWuKeVTZwFAcwIiPOsEYTKWRMaBRgIqlMpSeV2x76KuVJm/tTrejGGryKysVk/c9KI1KGcJwbBxOtFSIHSYQvcuOq+BAOk56Skd/IoxVpJxlNazf46AzU7v++blpRGmKklEk1D/HMCol/+U6DPl3i4c8zggodPKlQPp3hhQUBA0VBU83sBWu99tyURoBlugUJZTNRtwdL5+XKei9z8XKS/kQuT1hqSJa3Fg1iZMxGVvhbRQCHY4Gt1MaoNeYBNLIiCn3MR7AIQSjVsdJ8nzhSoaOZ2fDlUT6wcDC/oLd2hdpuKR0xIe2P3VnLB0sF11qbcNs1dYO58zzCVEqj06wsY0ZeE1rq82JBscs2HB8GI9xOgVsBL1aFxuI0MienDRDtTBNOwcjNlPn73HrKqxeKtrzo123kNIlVE+r66Nr9GZyYcb3lQPaGdwpqjCnp8QyhIRy5xTY2XuDoNR6cj3Gvuqwn622xGdEdT1xmQdf5pI3UxwOJw4YHi3htiwLV5z329rHXQfjatWMegwsUHc3+1ckgTT/AZhkA0E=",
+ "crossings": [
+  620.7679924242424,
+  1212.7568075117372,
+  1805.6879100281162,
+  2398.8039399624768,
+  2991.729831144465
+ ],
+ "source": "The fastest five laps on Mario Circuit 1 that this method has found, 28 December 2026",
+ "parent": "",
+ "made": "2026-12-29 00:31:15",
+ "wait": 0,
+ "checks": [
+  {
+   "way": "countdown",
+   "equal": true,
+   "crossed": [
+    621,
+    1213,
+    1806,
+    2399,
+    2992
+   ],
+   "differs": null,
+   "emulator": "BizHawk 2.11.1",
+   "core": "0a843279f09e"
+  },
+  {
+   "way": "power-on",
+   "equal": true,
+   "crossed": [
+    621,
+    1213,
+    1806,
+    2399,
+    2992
+   ],
+   "differs": null,
+   "emulator": "BizHawk 2.11.1",
+   "core": "0a843279f09e"
+  }
+ ],
+ "format": 1,
+ "id": "2398904c12e654b2",
+ "frames": 2992,
+ "time": "49\"66",
+ "lap_times": [
+  "10\"30",
+  "9\"83",
+  "9\"84",
+  "9\"85",
+  "9\"84"
+ ]
+}
