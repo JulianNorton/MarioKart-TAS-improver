@@ -20,6 +20,7 @@ class Bench:
         self.starts, self.rom, self.map, self.driver, self.laps, self.share = starts, rom, map_, driver, laps, share
         self.tracks, self.polishers, self.finder, self.rng = {}, {}, None, np.random.default_rng(seed)
         self._rows: dict[str, np.ndarray] = {}
+        self.learned = None                  # residual added to the worth table, or None until study()
         self.track(STANDARD, 0)
 
     def track(self, countdown: bytes, wait: int = 0) -> Track:
@@ -114,10 +115,34 @@ class Bench:
             return None
         return got[1], float(run.exact - got[0])
 
+    def study(self, run: Run, say, stop, n: int = 32) -> int:
+        """Drives small changes of this run and fits a residual for the worth table. Gives how many of them finished."""
+        from kartsearch.search.learn import perturb, residual
+        track = self.track(run.countdown, run.wait)
+        rows = track.drive(run.buttons)
+        end = track.finish(rows, self.laps)
+        finishes = []
+        if end is not None:
+            for i in range(n):
+                stop()
+                say(i, n)
+                trial = track.drive(perturb(run.buttons, self.rng))
+                got = track.finish(trial, self.laps)
+                if got is not None:
+                    finishes.append((trial, float(got)))
+            self.learned = residual(rows, float(end), finishes)
+        else:
+            self.learned = None
+        self.polishers.clear()
+        return len(finishes)
+
     def polisher(self, run: Run) -> Polisher:
         key = run.countdown, run.wait
-        if key not in self.polishers:
+        made = key not in self.polishers
+        if made:
             self.polishers[key] = Polisher(self.track(*key), self.laps, seed=int(self.rng.integers(1 << 30)))
+            if self.learned is not None:
+                self.polishers[key].add_value(self.learned)
         return self.polishers[key]
 
     def smaller(self, error: BaseException) -> bool:

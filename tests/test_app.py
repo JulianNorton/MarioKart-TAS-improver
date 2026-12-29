@@ -1466,3 +1466,18 @@ def test_a_verdict_that_comes_after_a_cancel_still_files_the_run(data):
     judge = types.SimpleNamespace(check=lambda run: dict(verdict="verified", crossings=run.crossings), trace=lambda run: None)
     tool._judged(job, p, run, judge)
     assert not p.held() and len(p.files()) == 1
+
+
+def test_the_learned_search_has_a_button(pretend):
+    w = pretend
+    set_up(w)
+    w.post("/api/projects", dict(map="mc1", driver="dkjr", laps=5))
+    page = w.get("/projects/mc1-dkjr-5/improve")
+    assert b"Start the search" in page and b"Test learned search" in page and b"49&quot;66" in page
+    w.post("/api/projects/mc1-dkjr-5/search", dict(want="learn", minutes=1))
+    control = w.tool.project_object("mc1-dkjr-5").control()
+    assert control["want"] == "run" and control["way"] == "learn"
+    w.post("/api/projects/mc1-dkjr-5/search", dict(want="stop"))
+    w.post("/api/projects/mc1-dkjr-5/search", dict(want="run", minutes=1))
+    assert w.tool.project_object("mc1-dkjr-5").control()["way"] == "mixture"
+    w.post("/api/projects/mc1-dkjr-5/search", dict(want="stop"))

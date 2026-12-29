@@ -76,6 +76,14 @@ class Polisher:
         self.table = worth.table(int(track.world["limit"]), track.xp, self.card.work).ravel()
         self.values = self.table.get()
 
+    def add_value(self, extra: np.ndarray) -> None:
+        """Adds a learned residual onto the worth table. The kernel already reads that table."""
+        flat = np.asarray(extra, np.float32).ravel()
+        if flat.size != self.values.size:
+            raise ValueError("The learned value does not match the worth table")
+        self.values = np.asarray(self.values, np.float32) + flat
+        self.table = self.xp.asarray(self.values)
+
     def read(self, pads) -> tuple[float, np.ndarray]:
         """When a drive finishes, and its kart at every frame up to there."""
         k = self.track.drive(pads)

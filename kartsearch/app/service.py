@@ -1122,8 +1122,11 @@ class Tool:
     # ---- the search
     def search(self, id_: str, want: str, share=None, minutes=None) -> dict:
         p = self.project_object(id_)
-        if want not in ("run", "pause", "stop"):
+        if want not in ("run", "pause", "stop", "learn"):
             raise Problem("choice", "want is run, pause or stop")
+        learn = want == "learn"
+        if learn:
+            want = "run"
         ask = dict(want=want)
         if share not in (None, ""):
             ask["share"] = self._share(share)
@@ -1139,7 +1142,7 @@ class Tool:
                     raise ValueError
             except (TypeError, ValueError):
                 raise Problem("choice", "The time limit is a number of minutes, or empty for none") from None
-            ask = dict(dict(share=p.control()["share"]), **ask, minutes=minutes or None, until=None)
+            ask = dict(dict(share=p.control()["share"]), **ask, minutes=minutes or None, until=None, way="learn" if learn else "mixture")
             with self._gpu_lock:                                        # one at a time: a second request must not take the search that the first one starts for the one that ends
                 if self.searches.state(p)["state"] == "stopping":       # first let it end, then start anew
                     self.searches.wait_for_end(p.id)

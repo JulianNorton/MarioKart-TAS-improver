@@ -682,6 +682,12 @@ def improve(ctx, id_: str) -> str:
                     job_link(ctx, running) if can_begin and gpu_busy else None,
                     form(ctx, action, start_button, *limits(share, s.get("minutes") or ""), want="run", back=back,
                          disabled=not setup_info["ready"] or gpu_busy) if can_begin else None,
+                    form(ctx, action, "Test learned search", *limits(share, s.get("minutes") or ""), want="learn", back=back,
+                         disabled=not setup_info["ready"] or gpu_busy) if can_begin else None,
+                    (p('Learns from perturbed drives of the 49"66 Donkey Kong Jr. five-lap Mario Circuit 1 record, then polishes with that value. The game still judges the time.')
+                     if q["map"] == "mc1" and q["driver"] == "dkjr" and q["laps"] == 5 else
+                     p('Learns from the best run in this project, then polishes with that value. The 49"66 test is Mario Circuit 1, Donkey Kong Jr., 5 laps.'))
+                    if can_begin else None,
                     p(a("/setup", "Complete setup to enable search.")) if can_begin and not setup_info["ready"] else None,
                     actions(form(ctx, action, "Pause search", want="pause", back=back, variant="outline") if state in ("starting", "running") else None,
                             form(ctx, action, "Stop search", want="stop", back=back, variant="destructive")) if can_stop else None)
