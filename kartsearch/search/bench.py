@@ -19,6 +19,7 @@ class Bench:
     def __init__(self, starts, rom: bytes, map_: str, driver: str, laps: int, share=1.0, seed: int = 1):
         self.starts, self.rom, self.map, self.driver, self.laps, self.share = starts, rom, map_, driver, laps, share
         self.tracks, self.polishers, self.finder, self.rng = {}, {}, None, np.random.default_rng(seed)
+        self._rows: dict[str, np.ndarray] = {}
         self.track(STANDARD, 0)
 
     def track(self, countdown: bytes, wait: int = 0) -> Track:
@@ -86,16 +87,32 @@ class Bench:
         track = self.track(launch["countdown"], wait)
         return track.stand(track.at_go, launch["opening"])
 
-    def improve(self, run: Run, guests: list[Run], say, start: int = STAND, seconds: float = 1, launch: dict | None = None, **how) -> tuple[bytes, float]:
+    def rows_of(self, run: Run) -> np.ndarray:
+        """The kart at every frame. A run's buttons never change, so a guest is driven once."""
+        if run.id not in self._rows:
+            self._rows[run.id] = self.track(run.countdown, run.wait).drive(run.buttons)
+        return self._rows[run.id]
+
+    def improve(self, run: Run, guests: list[Run], say, start: int = STAND, seconds: float = 1, launch: dict | None = None, more=(), **how) -> tuple[bytes, float]:
         """Polishes a run from frame `start` on. Gives the buttons, and by how many frames they are better (LIVES and less: nothing).
-        launch: puts the run on another start timing (launch.py). The buttons that come out belong to its countdown."""
+        launch: puts the run on another start timing (launch.py). The buttons that come out belong to its countdown.
+        more: other drives that match this one up to `start`."""
         polisher = self.polisher(run)
         polisher.say = say
-        others = [(g.buttons, self.track(g.countdown, g.wait).drive(g.buttons)) for g in guests]
-        (pads, lead), = polisher.improve([run.buttons], others, start=start, seconds=seconds, begin=self.begin(launch, run.wait), **how)
+        others = [(g.buttons, self.rows_of(g)) for g in guests]
+        (pads, lead), = polisher.improve([run.buttons], others, start=start, seconds=seconds, begin=self.begin(launch, run.wait), more=more, **how)
         if launch:
             pads = launch["opening"] + pads[STAND:]
         return pads, lead
+
+    def line(self, run: Run, guests: list[Run]) -> tuple[bytes, float] | None:
+        """One wider search along this run, for a different place to boost, hop or touch. None: nothing faster, or this card cannot."""
+        from kartsearch.search.wide import Wide
+        wide = Wide(self.track(run.countdown, run.wait), self.laps, seed=int(self.rng.integers(1 << 30)))
+        got = wide.run(run.buttons, [(g.buttons, self.rows_of(g)) for g in guests], karts=60_000, hold=2, start=STAND)
+        if not got or got[0] is None or got[0] >= run.exact - 1e-3:
+            return None
+        return got[1], float(run.exact - got[0])
 
     def polisher(self, run: Run) -> Polisher:
         key = run.countdown, run.wait

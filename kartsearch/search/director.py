@@ -1,8 +1,9 @@
 """Decides what is tried next, hour after hour, and needs no help.
 
 Every first run begins a family. A family climbs step by step, and every step polishes the whole race with twice the time of the step before. Only the best third
-of a step climbs on. So weak beginnings cost little, and the good ones get most of the time. Every third job goes to the best run of all: again from a random place on,
-with other settings, and with pieces of the best runs of other families.
+of a step climbs on. So weak beginnings cost little, and the good ones get most of the time. Every third job goes to the best run of all: one window that has not
+already failed, aimed at the lap where another run is faster, with other settings and with pieces of the best runs of other families. A window that gains nothing
+is not polished again, and a countdown that was tried stays tried after a stop.
 
     python -m kartsearch.search.director <project folder> [--parent PID]    # the page starts it like this; it talks through the project's files (core/store.py)
 
@@ -23,6 +24,7 @@ import numpy as np
 from kartsearch.core import store, times
 from kartsearch.core.runs import STANDARD, Run, load
 from kartsearch.engine.known import search_refusal
+from kartsearch.engine.track import STAND
 from kartsearch.engine.world import C
 from kartsearch.search.court import Answer, Court, apart
 from kartsearch.search.keeper import LOST, keep
@@ -35,6 +37,7 @@ SOUND = 2                               # while a refused line goes on, every se
 GIVEN = 30                              # so many runs of somebody else begin a family when a search begins, the fastest ones
 TROUBLES = 5                            # so many jobs in a row may fail before the search gives up
 SAME = 300                              # seconds between two judgements of runs that are only a part of a frame faster
+SPAN = 80                               # frames of one place on the best run: a place that gained nothing is left until the others have been tried
 WAYS = ("mixture", "climb", "best")     # what it does: all, only climbing, only polishing the best run. The last two are for measurements
 
 
@@ -53,7 +56,9 @@ class Director:
         self.odd = dict(known.get("odd", {}))           # {run: why}: refused because of unknown memory only, although the game drove them exactly like our copy. They never count, but the search may go on from them
         self.made_from_odd = set(known.get("made_from_odd", []))        # what came out of those since. It counts only when the judge has verified it itself
         self.marks = [tuple(m) for m in known.get("marks", [])]         # where our copy was wrong: the frame, and a hash of the kart before it with its buttons
-        self.tried_starts: set[tuple[str, bytes]] = set()       # (run, start timing)
+        self.tried_starts = {(i, bytes(s)) for i, s in known.get("starts", [])}       # (run, countdown) already polished, also after a stop
+        self.barren = {(i, int(b)) for i, b in known.get("barren", [])}               # (run, place): a window there gained nothing
+        self.widened = set(known.get("widened", []))                 # runs whose windows are used up, so a wider search was tried once
         self.places = store.read(project.folder / "shortcuts.json")             # where a shortcut might be, and what came of it. None: nobody has looked yet
         self.launches = bench.launches()                # start timings, the best first. None: nobody has looked yet
         self.answers, self.judge, self.sure = queue.Queue(), judge, None           # sure: the fastest run that the judge has verified
@@ -130,7 +135,10 @@ class Director:
 
     def note(self) -> None:
         """Where the search stands, for the next time."""
-        store.write(self.project.folder / "search.json", dict(families=self.families, jobs=self.jobs, spent=self.spent, tries=self.tries, bad=sorted(self.bad), odd=self.odd, made_from_odd=sorted(self.made_from_odd), marks=self.marks, seen=sorted(self.seen)))
+        store.write(self.project.folder / "search.json", dict(
+            families=self.families, jobs=self.jobs, spent=self.spent, tries=self.tries, bad=sorted(self.bad), odd=self.odd,
+            made_from_odd=sorted(self.made_from_odd), marks=self.marks, seen=sorted(self.seen),
+            starts=[[i, list(s)] for i, s in sorted(self.tried_starts)], barren=[[i, b] for i, b in sorted(self.barren)], widened=sorted(self.widened)))
         self.talk.tell(families=[{k: f[k] for k in ("id", "step", "exact", "how")} | dict(refused=bool(f.get("odd"))) for f in sorted(self.families, key=lambda f: f["exact"])[:30]], jobs=self.jobs, tries=self.tries, spent=self.spent)
 
     def number(self) -> int:
@@ -348,7 +356,8 @@ class Director:
         def say(_, q):
             self.talk.tell(job=self.talk.status["job"] | dict(base=q["frame"], lap=q["lap"], at=[q["x"], q["y"]], part=min(q["frame"] / (self.champion.exact if self.champion else longest / 2), 1)))
         self.talk.tell(job=dict(what="first run", family=number, why="Looking for a new line from nothing" if self.families else "Looking for a first run", how=how, since=time.time()), lines=[])
-        pads = self.bench.first(say, **how, **(dict(launch=launch) if launch else {}))
+        bound = None if self.champion is None else self.champion.exact
+        pads = self.bench.first(say, **how, **(dict(launch=launch) if launch else {}), bound=bound)
         run = self.found(pads, f"first run {number}", countdown=launch and launch["countdown"]) if pads else None
         if run is None:
             self.project.log("nothing", "A search for a first run found " + ("nothing that the search can go on from" if pads else "no way to the finish"), how=how)
@@ -362,7 +371,22 @@ class Director:
         others = sorted((f for f in self.families if f["id"] != family["id"] and not self.waits(f) and (family.get("odd") or not f.get("odd")) and f["step"] >= max(family["step"] - 1, 1)), key=lambda f: f["exact"])[:most]
         return [run for f in others if (run := self.find(f["run"]))]
 
-    def polish(self, family: dict, seconds: float, why: str, start: int = 0, guests=(), source: str = "", launch: dict | None = None, **how) -> Run | None:
+    def continuations(self, run: Run, start: int, most: int = 4) -> list[bytes]:
+        """Drives that already match this one up to `start` and differ afterwards. The stretch begins from them instead of discovering them again."""
+        if start < 40:
+            return []
+        prefix, out = run.buttons[:start], []
+        for path in self.project.files()[:80]:
+            other = self.read(path)
+            if other is None or other.id == run.id or other.countdown != run.countdown or other.wait != run.wait or len(other.buttons) <= start:
+                continue
+            if other.buttons[:start] == prefix and other.buttons[start:] != run.buttons[start:]:
+                out.append(other.buttons)
+                if len(out) >= most:
+                    break
+        return out
+
+    def polish(self, family: dict, seconds: float, why: str, start: int = 0, guests=(), source: str = "", launch: dict | None = None, rest: bool = True, **how) -> Run | None:
         given = self.find(family["run"])
         if given is None:
             raise FileNotFoundError(f"The run of family {family['id']} is gone")
@@ -373,7 +397,7 @@ class Director:
             self.talk.tell(job=self.talk.status["job"] | dict(base=q["base"], frames=q["frames"], lead=lead if lead > -1e5 else None, end=q["end"], alive=q["alive"],
                                                               part=min(max((q["base"] + q["frames"] - start) / (q["end"] - start), 0), 1)), lines=q["lines"], tries=self.tries + self.bench.tries - before)
         self.talk.tell(job=dict(what="polish", family=family["id"], step=family["step"], why=why, seconds=seconds, start=start, since=time.time(), given=given.exact, how=how), lines=[])
-        pads, lead = self.bench.improve(given, guests, say, start=start, seconds=seconds, last=2 * seconds, **how, **(dict(launch=launch) if launch else {}))
+        pads, lead = self.bench.improve(given, guests, say, start=start, seconds=seconds, last=2 * seconds if rest else None, more=self.continuations(given, start), **how, **(dict(launch=launch) if launch else {}))
         if lead <= 0:
             return None
         run = self.found(pads, source or f"family {family['id']}, step {family['step'] + 1}", given, bool(family.get("odd")), launch and launch["countdown"])
@@ -390,15 +414,64 @@ class Director:
         family["step"] = step
         family["results"].append(family["exact"])
 
+    def lap_losses(self, run: Run) -> list[tuple[float, int]]:
+        """Where this run loses a lap to another one: (frames lost, frame to start from), the worst lap first."""
+        others = [o for f in self.families if f["run"] != run.id and not f.get("odd") and (o := self.find(f["run"])) and len(o.crossings) >= run.laps]
+        if not others or len(run.crossings) < run.laps:
+            return []
+        edges = [0.0, *run.crossings[:run.laps]]
+        lost = []
+        for i in range(run.laps):
+            mine = edges[i + 1] - edges[i]
+            best = min(o.crossings[i] - (o.crossings[i - 1] if i else 0.0) for o in others)
+            if mine - best > 0.05:
+                lost.append((mine - best, max(STAND, int(edges[i]) - 24)))
+        lost.sort(reverse=True)
+        return lost
+
+    def pick_start(self, run: Run) -> int | None:
+        """The next window of this run. None: every window has already gained nothing."""
+        barred = {b for i, b in self.barren if i == run.id}
+        for _, start in self.lap_losses(run):
+            if start // SPAN not in barred:
+                return start
+        last = max(int(run.exact) - 600, STAND + 1)
+        for start in range(STAND, last, SPAN):
+            if start // SPAN not in barred:
+                return start
+        return None
+
+    def widen(self, champion: Run) -> bool:
+        """One search for a different line, once the windows of this run are used up. False: it was already done, or this bench cannot."""
+        if champion.id in self.widened or not hasattr(self.bench, "line"):
+            return False
+        self.widened.add(champion.id)
+        family = self.family_of(champion)
+        self.talk.tell(job=dict(what="line", family=family["id"], why="The windows of this run have been polished. Looking for another line.", since=time.time()), lines=[])
+        got = self.bench.line(champion, self.guests(family))
+        if got:
+            self.found(got[0], "another line", champion, bool(family.get("odd")))
+        return True
+
     def again(self, champion: Run) -> None:
-        """The best run once more, from another place on and with other settings."""
+        """The best run once more: one window, not the whole race again, at the lap it is losing or at the next place that has not failed."""
         r = self.rng
         family = self.family_of(champion)
         window, free = [(208, 168), (208, 168), (304, 250), (160, 120), (400, 330)][int(r.integers(5))]
-        start = 0 if r.random() < .4 else int(r.integers(0, max(champion.exact - 600, 1)))
+        start = self.pick_start(champion)
+        if start is None:
+            if self.widen(champion):
+                return
+            self.barren = {b for b in self.barren if b[0] != champion.id}
+            start = self.pick_start(champion)
+        if start is None:
+            return
         seconds = float(r.choice([1, 2, 2, 4])) * free / 168
-        self.polish(family, seconds, f"The best run again from frame {start} on, with other settings and pieces of other runs", start=start, guests=self.guests(family, int(r.integers(4))),
-                    source=f"the best run again, from frame {start} on", window=window, free=free, heat=float(r.choice([.3, .6, .6, 1])), big=float(r.choice([.05, .1, .2])))
+        got = self.polish(family, seconds, f"The best run again from frame {start} on, one window, with other settings and pieces of other runs", start=start,
+                          guests=self.guests(family, int(r.integers(4))), source=f"the best run again, from frame {start} on", window=window, free=free,
+                          heat=float(r.choice([.3, .6, .6, 1])), big=float(r.choice([.05, .1, .2])), rest=False, near=240)
+        if got is None:
+            self.barren.add((champion.id, int(start) // SPAN))
 
     def launch(self) -> dict | None:
         """The start timing for a new line: mostly one of those that are not clearly worse than the best one, now and then the usual one."""

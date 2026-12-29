@@ -16,7 +16,7 @@ struct Mark {                                   // a kart in 80 bytes, and its l
     u8 grip, row, side, touch, pipe, state, mode, air, timer, flags, lap, top; float lead; int began, rel, free_[2];       // rel: how many pieces of the given drive it is ahead
 };
 struct Point { int x, y; float left; int way; };        // the given drive at every frame
-struct Rules { int chains, blocks, window, final, base, size, iters, per, need; float cut, turned; };   // a stretch: `window` frames from frame `base` on; final: it goes to the line, to lap counter `need`. per: chains of an island. turned: frames that a degree of another direction than the given drive's costs
+struct Rules { int chains, blocks, window, final, base, size, iters, per, need; float cut, turned, near; };   // a stretch: `window` frames from frame `base` on; final: it goes to the line, to lap counter `need`. per: chains of an island. turned: frames that a degree of another direction than the given drive's costs. near: pixels within which a kart still counts as on the drive
 struct Isle {                                   // what an island works on: its given drive is the yardstick
     int yard, given, pieces, open, end_int, row, rows, ahead;   // where its given drive begins in Y and `given`; the frames that may change; the good drives that it may take pieces of; frames that the best drive was ahead when the stretch began
     int other[8], back[4];                      // where the same place is in the other laps of the given drive, and in earlier laps of its own drives, in frames from here (0: none)
@@ -58,6 +58,7 @@ FN float left_of(const Env& e, const Kart& k) { return e.V[left_at(k)]; }
 // how many frames earlier than the given drive the kart is at its place, at frame f of the race. rel: pieces it was ahead at the last look
 FN float lead_at(const Env& e, const Kart& k, int f, int& rel) {
     const int mid = f + e.I->ahead, least = mid - 30 > 0 ? mid - 30 : 0, most = mid + 45 < e.I->pieces ? mid + 45 : e.I->pieces;
+    const float room = e.R->near > 1.f ? e.R->near : 120.f;
     int lo = f + rel - 3, hi = lo + 8; float near = 1e30f, part = 0; int when = -1;
     for (int go = 0; go < 2; go++) {
         if (lo < least) lo = least; if (hi > most) hi = most;
@@ -72,10 +73,10 @@ FN float lead_at(const Env& e, const Kart& k, int f, int& rel) {
                 px = (k.x - b.x) * (1 / 16384.f); py = (k.y - b.y) * (1 / 16384.f); a = b;
             }
         }
-        if (go || (when > lo && when < hi - 1 && near < 120.f * 120.f)) break;
+        if (go || (when > lo && when < hi - 1 && near < room * room)) break;
         lo = least; hi = most;                  // at the edge: everywhere
     }
-    if (when < 0 || near > 120.f * 120.f) return NONE;
+    if (when < 0 || near > room * room) return NONE;
     rel = when - f;
     const int w = when + (part >= 1);
     return (float)(when - f) + part - .01f * sqrtf(near) - e.R->turned * abs((int)(s16)(k.way - e.Y[w].way)) * (1 / 182.f) + left_of(e, k) - e.Y[w].left;
@@ -257,9 +258,10 @@ FN int whole(const Env& e, Head& h, bool test) {
     if (test) { if (!(fabsf(lead - h.lead) < 1e-4f)) wrong |= 4; if (count != h.count) wrong |= 8; if (ended != h.ended) wrong |= 16; return wrong; }
     h.lead = lead; h.count = count; h.ended = ended; return 0;
 }
-// a chain begins with a row of `rows`, from frame `cuts` of the stretch on moved by `tail`
-KERNEL begin(ARGS, const Mark* starts, const int* cuts) {
+// a chain begins with a row of `rows`, from frame `cuts` of the stretch on moved by `tail`. same: the chain that already has these buttons, or this one
+KERNEL begin(ARGS, const Mark* starts, const int* cuts, const int* same) {
     const Rules R = *rules; ENV
+    if (same[e.id] != e.id) return;
     Head h = H[e.id]; h.pm = h.mm = 0;
     put(M, spot(e, 0, 0), get(starts, h.root)); const u8* mine = rows + (size_t)h.root * R.size;
     for (int b = 0; b < R.blocks; b++) {
@@ -278,6 +280,14 @@ KERNEL copy(ARGS, const int* from) {
     Env q = e; q.id = o;
     for (int b = 0; b < R.blocks; b++) { P[spot(e, bit(s.pm, b), b)] = P[spot(q, bit(s.pm, b), b)]; if (b < s.count) put(M, spot(e, bit(s.mm, b), b), get(M, spot(q, bit(s.mm, b), b))); }
     h.lead = s.lead; h.count = s.count; h.ended = s.ended; h.root = s.root; h.tail = s.tail; h.pm = s.pm; h.mm = s.mm;
+    H[e.id] = h;
+}
+// the same as copy, for a chain that has not driven yet: it takes the whole drive, including the best one, and keeps its own random numbers
+KERNEL clone(ARGS, const int* from) {
+    const Rules R = *rules; ENV const int o = from[e.id]; if (o == e.id || o < 0) return;
+    Head h = H[e.id]; const Head s = H[o]; Env q = e; q.id = o;
+    for (int b = 0; b < R.blocks; b++) { P[spot(e, bit(s.pm, b), b)] = P[spot(q, bit(s.pm, b), b)]; if (b < s.count) put(M, spot(e, bit(s.mm, b), b), get(M, spot(q, bit(s.mm, b), b))); }
+    h.lead = s.lead; h.top = s.top; h.count = s.count; h.ended = s.ended; h.root = s.root; h.tail = s.tail; h.top_root = s.top_root; h.pm = s.pm; h.mm = s.mm;
     H[e.id] = h;
 }
 // the kart of a chain's best drive (TP) after `frames` frames of the stretch

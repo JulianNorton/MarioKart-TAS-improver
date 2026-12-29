@@ -749,3 +749,130 @@ def given(frames: float):
     pads = drive_of(frames)
     crossings = FakeBench().drive(STANDARD, 0, pads)[1]
     return Run("mc1", "dkjr", 5, STANDARD, bytes(pads[:int(np.ceil(crossings[4])) + 3]), crossings[:5], "test")
+
+
+class Quiet(FakeBench):
+    """Records the stretch it was asked for and does not improve the run."""
+
+    def improve(self, run, guests, say, start=0, seconds=1, **how):
+        self.did.append(("improve", start, how.get("last"), how.get("more"), how.get("near")))
+        say("stretch", dict(base=start, frames=208, leads=[0], end=run.exact, alive=1.0, lines=[]))
+        self.work(seconds)
+        return run.buttons, 0.0
+
+
+class Low:
+    """The lowest legal draw, every time. A search that ignores what it already tried then repeats the same frame."""
+
+    def random(self):
+        return 0.95
+
+    def integers(self, low, high=None, size=None):
+        if size is not None:
+            return np.zeros(size, int)
+        return 0 if high is None else low
+
+    def choice(self, options):
+        return options[0]
+
+
+def test_a_window_that_gained_nothing_is_not_polished_next(project):
+    """Two looks at the best run, with a card that never finds a faster drive. The second look has to move on."""
+    run = given(3100.0)
+    project.add(run)
+    bench = Quiet()
+    d = make(project, bench)
+    d.rng = Low()
+    d.again(run)
+    d.again(run)
+    starts = [x[1] for x in bench.did if x[0] == "improve"]
+    assert len(starts) == 2 and starts[0] != starts[1]
+    assert all(x[2] is None for x in bench.did if x[0] == "improve")
+
+
+def test_a_start_timing_that_was_tried_stays_tried(project):
+    """Stopping and starting the search again must not spend another job on a countdown that already failed to help."""
+    run = given(3100.0)
+    project.add(run)
+    store.write(project.folder / "shortcuts.json", [])
+    other = bytes([2] * 163)
+    d = make(project, Quiet())
+    d.families = [dict(id=1, step=3, exact=run.exact, run=run.id, how={}, results=[run.exact] * 4, before=[])]
+    d.champion = run
+    d.places = []
+    d.launches = [dict(countdown=other, opening=b"\1\1", equal=True, usual=False),
+                  dict(countdown=STANDARD, opening=b"\1", equal=True, usual=True)]
+    d.jobs = 1
+    d.choose()()
+    d.note()
+    e = make(project, Quiet())
+    e.launches = d.launches
+    called = []
+    e.other_start = lambda champ, launch: called.append(bytes(launch["countdown"]))
+    e.choose()()
+    assert other not in called
+
+
+def test_a_later_first_run_is_told_the_time_it_has_to_beat(project):
+    d = make(project)
+    for _ in range(6):
+        d.turn()
+    firsts = [x[1] for x in d.bench.did if x[0] == "first"]
+    assert len(firsts) >= 2
+    assert firsts[0].get("bound") is None
+    assert firsts[-1].get("bound") == d.champion.exact
+
+
+def test_a_stretch_starts_from_drives_that_already_share_its_opening(project):
+    run = given(3100.0)
+    pads = bytearray(run.buttons)
+    pads[500] ^= 4
+    other = given(3100.0)
+    other.buttons = bytes(pads)
+    project.add(run)
+    project.add(other)
+    bench = Quiet()
+    d = make(project, bench)
+    family = dict(id=1, step=3, exact=run.exact, run=run.id, how={}, results=[run.exact] * 4, before=[])
+    d.families = [family]
+    d.polish(family, 1, "one window", start=400)
+    more = [x[3] for x in bench.did if x[0] == "improve"][-1]
+    assert other.buttons in more
+
+
+def test_when_every_window_has_failed_another_line_is_tried(project):
+    from kartsearch.engine.track import STAND
+    from kartsearch.search.director import SPAN
+
+    run = given(3100.0)
+    project.add(run)
+
+    class Lines(Quiet):
+        def __init__(self):
+            super().__init__()
+            self.lines = []
+
+        def line(self, run, guests):
+            self.lines.append(run.id)
+            return None
+
+    bench = Lines()
+    d = make(project, bench)
+    d.barren = {(run.id, start // SPAN) for start in range(STAND, max(int(run.exact) - 600, STAND + 1), SPAN)}
+    d.again(run)
+    assert bench.lines == [run.id]
+    assert not any(x[0] == "improve" for x in bench.did)
+
+
+def test_identical_openings_are_one_drive():
+    from kartsearch.search.polish import mates
+    root = np.array([0, 0, 0, 1, 0])
+    tail = np.array([0, 0, 1, 0, 0])
+    cuts = np.array([99, 99, 5, 99, 99])
+    assert list(mates(root, tail, cuts)) == [0, 0, 2, 3, 0]
+
+
+def test_a_first_run_stops_once_its_best_hope_is_too_slow():
+    from kartsearch.search.find import behind
+    assert behind(1000, -2200, 3000)
+    assert not behind(1000, -2000, 3000)

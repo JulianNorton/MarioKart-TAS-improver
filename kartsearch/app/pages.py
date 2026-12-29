@@ -191,8 +191,8 @@ def page(title: str, *body, ctx=None, intro="", hero_action=None, refresh: int |
     document = tag("main", heading, *body, id="main", class_="shell main", tabindex="-1", data_refresh=refresh)
     meta = f'<noscript><meta http-equiv="refresh" content="{refresh}"></noscript>' if refresh else ""
     return (f'<!doctype html>\n<html lang="en">\n<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">'
-            f'{meta}<title>{e(title)} · {e(APP_NAME)}</title><link rel="stylesheet" href="/static/app.css">'
-            '<script src="/static/app.js" defer></script></head>\n<body>'
+            f'{meta}<title>{e(title)} · {e(APP_NAME)}</title><link rel="stylesheet" href="/static/kartsearch.css">'
+            '<script src="/static/kartsearch.js" defer></script></head>\n<body>'
             f'{a("#main", "Skip to content", class_="skip")}{header}{document}</body>\n</html>\n')
 
 

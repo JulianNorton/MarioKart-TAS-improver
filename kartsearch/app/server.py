@@ -69,7 +69,7 @@ def _download(name_data, kind):
 
 # method, address, what it does, one line for GET /api
 ROUTES = [
-    ("GET", "/api", lambda t, r: dict(name=APP_NAME, version=VERSION, data=str(t.data), addresses=[f"{m} {plain}" for m, plain, _, _ in ROUTES]), ""),
+    ("GET", "/api", lambda t, r: dict(name="kartsearch", version=VERSION, data=str(t.data), addresses=[f"{m} {plain}" for m, plain, _, _ in ROUTES]), ""),
     ("GET", "/api/setup", lambda t, r: t.setup(), ""),
     ("POST", "/api/setup", lambda t, r: t.set_setup(r.fields.get("rom"), r.fields.get("emulator"), r.fields.get("share")), ""),
     ("POST", "/api/setup/choose", lambda t, r: t.choose_file(str(r.fields.get("what", ""))), ""),

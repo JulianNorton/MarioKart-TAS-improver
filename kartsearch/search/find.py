@@ -18,7 +18,13 @@ from kartsearch.search import field, worth
 PADS = np.array([1, 5, 9, 17, 21, 25, 33, 37, 41, 0, 4, 8, 20, 24, 36, 40, 6, 10], "u1")       # B alone and with directions and shoulder buttons, and the same without B, and two with the brake
 PLAN = np.dtype([(n, "i4") for n in ("pads", "hold", "frame", "last")] + [(n, "f4") for n in ("lap", "pace", "fear", "noise")] + [("seed", "i4")])
 NEVER = 1e8
+HOPE = 60                               # frames: a first run stops when its best kart already hopes to finish later than the best run by this much
 ROOM = 9000                             # bytes of the card's memory for a kart that goes on, with all its children and the sorting (measured with 1.6 million)
+
+
+def behind(frame: int, worth: float, bound: float, slack: float = HOPE) -> bool:
+    """The best kart hopes to finish at `frame - worth`. True when that is already slower than `bound` by more than `slack` frames."""
+    return frame - worth > bound + slack
 
 
 def prune(before: list) -> None:
@@ -50,10 +56,11 @@ class Finder:
         self.card.put("FIELD", far.astype("f4"))
 
     def run(self, laps: int = 5, karts: int = 100_000, hold: int = 4, fear: float = 1, reach: float = 66, noise: float = 0, seed: int = 0, longest: int = 2500, enough: int = 60,
-            stop=lambda: False, start: np.ndarray | None = None, frame: int = STAND, far: np.ndarray | None = None) -> list[tuple[float, bytes]]:
+            stop=lambda: False, start: np.ndarray | None = None, frame: int = STAND, far: np.ndarray | None = None, bound: float | None = None) -> list[tuple[float, bytes]]:
         """karts: how many go on after each step. hold: frames that a button row is held. fear: frames that a place counts less from which the kart soon falls if it just goes on.
         reach: pixels that it trusts a hop to go over a gap. noise: frames by which small cells are judged wrongly, at random: another seed gives another line. longest: frames that a lap may take.
-        start: another kart to begin with, in frame `frame` of the race; the buttons that come out begin there. far: another field than the usual one (shortcuts.py)."""
+        start: another kart to begin with, in frame `frame` of the race; the buttons that come out begin there. far: another field than the usual one (shortcuts.py).
+        bound: finish of the best run so far, in frames. The search stops when every kart already hopes to finish later than this."""
         self.look(reach)
         lap = self.lap
         if far is not None:
@@ -91,6 +98,8 @@ class Finder:
                         which = which[xp.argpartition(-value[which], karts)[:karts]]
                     who, what = (which // n_pads).astype("i4"), xp.asarray(PADS)[which % n_pads]
             if not len(which):
+                break
+            if bound is not None and behind(int(plan["frame"][0]) + hold, float(value[which].max()), bound):
                 break
             new = xp.empty((len(which), len(KART)), "i4")
             call("keep", len(which), np.int32(len(which)), np.int32(hold), now, who, what, new)

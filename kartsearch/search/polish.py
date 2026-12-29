@@ -24,11 +24,19 @@ CALL = .2                               # seconds of one call of the card
 LADDER = np.array([.25, 1, 3, .5, 1, 2, .25, 1])        # how hot the chains of an island are, in turn
 MARK = np.dtype([(n, "i4") for n in "x y v acc".split()] + [(n, "i2") for n in "vx vy vz z slip turn steer skid".split()] + [(n, "u2") for n in "way head charge keys held tile inwall view".split()]
                 + [(n, "u1") for n in "grip row side touch pipe state mode air timer flags lap top".split()] + [("lead", "f4"), ("began", "i4"), ("rel", "i4"), ("free", "i4", 2)])     # the structs of polish.h
-RULES = np.dtype([(n, "i4") for n in "chains blocks window final base size iters per need".split()] + [("cut", "f4"), ("turned", "f4")])
+RULES = np.dtype([(n, "i4") for n in "chains blocks window final base size iters per need".split()] + [("cut", "f4"), ("turned", "f4"), ("near", "f4")])
 ISLE = np.dtype([(n, "i4") for n in "yard given pieces open end_int row rows ahead".split()] + [("other", "i4", 8), ("back", "i4", 4), ("guest", "i4"), ("guests", "i4"), ("end_part", "f4"), ("free", "i4")])
 POINT = np.dtype([("x", "i4"), ("y", "i4"), ("left", "f4"), ("way", "i4")])
 HEAD = np.dtype([(n, "f4") for n in "lead top hot big".split()] + [(n, "i4") for n in "count ended root tail".split()] + [(n, "u4") for n in "r tries frames taken".split()]
                 + [("top_root", "i4"), ("free", "i4"), ("pm", "u8"), ("mm", "u8")], align=True)
+
+
+def mates(root: np.ndarray, tail: np.ndarray, cuts: np.ndarray) -> np.ndarray:
+    """The first chain that begins with the same buttons. The others are copies and are not driven again."""
+    key = np.ascontiguousarray(np.stack([np.asarray(root), np.asarray(tail), np.asarray(cuts)], 1))
+    packed = key.view(np.dtype((np.void, key.dtype.itemsize * key.shape[1]))).ravel()
+    _, first, inv = np.unique(packed, return_index=True, return_inverse=True)
+    return first[inv].astype(np.int32)
 
 
 def ahead_of(yard: np.ndarray, k: np.ndarray, size: int) -> np.ndarray:
@@ -64,7 +72,7 @@ class Polisher:
         self.track, self.laps, self.chains, self.prove, self.say = track, laps, chains, prove, say or (lambda *_: None)
         self.xp, self.card = track.xp, track.program("polish.h")
         self.rng, self.crng, self.tries = np.random.default_rng(seed), track.xp.random.RandomState(seed), 0
-        self.keep, self.move, self.turned, self.elite, self.like = KEEP, MOVE, 0.0, False, 3.0
+        self.keep, self.move, self.turned, self.near, self.elite, self.like = KEEP, MOVE, 0.0, 120.0, False, 3.0
         self.table = worth.table(int(track.world["limit"]), track.xp, self.card.work).ravel()
         self.values = self.table.get()
 
@@ -76,7 +84,7 @@ class Polisher:
             raise ValueError("The drive does not reach the finish")
         return end, k[:int(end) + 2]
 
-    def improve(self, drives, guests=(), start: int = STAND, window: int = 208, free: int = 168, seconds: float = 4, last: float | None = 8, until: int | None = None, more=(), heat: float = .6, pull: float = .3, big: float = .05,
+    def improve(self, drives, guests=(), start: int = STAND, window: int = 208, free: int = 168, seconds: float = 4, last: float | None = 8, until: int | None = None, more=(), heat: float = .6, pull: float = .3, big: float = .05, near: float = 120,
                 stop=lambda: False, begin: np.ndarray | None = None) -> list[tuple]:
         """Improves each drive for itself, from frame `start` on. guests: other finished drives, of which it may take pieces, as (buttons, rows of Track.drive).
 
@@ -85,9 +93,10 @@ class Polisher:
         until: end with the stretch that reaches this frame. The given drives need not finish then, and what comes out need not either.
         more: with one given drive: drives that are the same up to `start` and go on differently, for example what an earlier search has found there. They need not finish.
         heat: frames that a change may cost at first. pull: how far behind another one of its island a chain may be before it probably becomes a copy of it.
-        big: share of bigger changes.
+        big: share of bigger changes. near: pixels off the given drive that still count. A search for a new line uses more than the usual 120; a long polish keeps 120.
         begin: the kart in frame STAND after another countdown, or one for each drive. The given drives are only the yardstick then, and what comes out begins with this kart.
         Gives (the best buttons, their lead over the given drive in frames) of each; the lead is NONE for a drive that did not work out."""
+        self.near = near
         xp, rng, crng, call, D, known = self.xp, self.rng, self.crng, self.card.call, len(drives), [self.read(p) for p in drives]
         room = int(card().free() * .6) // ((window + self.move + 160) // B * (2 * MARK.itemsize + 48))           # chains for which the card has memory now
         per = max(min(self.chains, room) // 256 * 256 // D, 8)                  # chains of an island
@@ -132,7 +141,7 @@ class Polisher:
             if nb > 64:
                 raise ValueError("A stretch is longer than 1,024 frames")
             rules = np.zeros(1, RULES)
-            for n, v in dict(chains=N, blocks=nb, window=long, final=final, base=base, size=size, per=per, need=LAP_1 + self.laps, cut=CUT, turned=self.turned).items():
+            for n, v in dict(chains=N, blocks=nb, window=long, final=final, base=base, size=size, per=per, need=LAP_1 + self.laps, cut=CUT, turned=self.turned, near=self.near).items():
                 rules[n] = v
             count = np.bincount(whose, minlength=D)
             roots = [np.flatnonzero(whose == d) for d in range(D)]
@@ -184,7 +193,18 @@ class Polisher:
                 go &= ~go[other]
                 run("copy", xp.where(go, other, -1).astype("i4"))
 
-            run("begin", starts_c, xp.asarray(cuts))
+            root_c, tail_c = h["root"].copy(), h["tail"].copy()
+
+            def drive_begin(active):                # one drive per distinct opening; the copies take its marks and keep their own random numbers
+                rep = mates(root_c, tail_c, cuts)
+                ident = np.arange(N, dtype=np.int32)
+                who = np.where(active, rep, np.int32(-1))
+                run("begin", starts_c, xp.asarray(cuts), xp.asarray(who))
+                dup = np.where(active & (rep != ident), rep, np.int32(-1))
+                if (dup >= 0).any():
+                    run("clone", xp.asarray(dup))
+
+            drive_begin(np.ones(N, dtype=bool))
             for turn in range(3):                       # chains that die at once try other places and moves
                 dead = (of_heads("lead") < LIVES).get()
                 if not dead.any():
@@ -193,8 +213,9 @@ class Polisher:
                 q["root"][dead] = h["root"][isle[dead] * per + rng.integers(0, per, n)]
                 q["tail"][dead] = rng.integers(-5, 7, n)
                 cuts[dead] = rng.integers(0, max(first, 1) + 60, n)
+                root_c[dead], tail_c[dead] = q["root"][dead], q["tail"][dead]
                 dev[:] = xp.asarray(q.view("u1").reshape(N, hs))
-                run("begin", starts_c, xp.asarray(cuts))        # the others begin again as they were
+                drive_begin(dead)                       # a chain that still lives is left as it is
             born = float((of_heads("lead") > LIVES).mean())
             resample(pull, False)
             stop_at, iters, used, now = seconds if last is None or not final else last, 60, 0.0, NONE           # used: the time that the card worked
