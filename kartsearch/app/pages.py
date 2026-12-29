@@ -8,6 +8,7 @@ from decimal import Decimal
 from math import ceil
 from urllib.parse import urlencode
 
+from kartsearch import APP_NAME
 from kartsearch.app.jobs import Problem
 from kartsearch.core import maps, times
 
@@ -177,7 +178,7 @@ def page(title: str, *body, ctx=None, intro="", hero_action=None, refresh: int |
         target = project_base + href if project_base and index >= 3 else href
         nav.append(tag("li", a(target, join(tag("span", index, class_="step-number", aria_hidden="true"), label_),
                                aria_current="step" if active == href else None)))
-    brand = a("/", join(tag("span", class_="brand-icon", aria_hidden="true"), "kartsearch"), class_="brand",
+    brand = a("/", join(tag("span", class_="brand-icon", aria_hidden="true"), APP_NAME), class_="brand",
               aria_current="page" if path == "/" else None)
     header = tag("header", tag("div", brand, tag("nav", *(a(href, label_, aria_current="page" if path.startswith(href) else None) for href, label_ in MORE),
                                                aria_label="Search tools", class_="tools-nav"), class_="shell topbar"),
@@ -190,8 +191,8 @@ def page(title: str, *body, ctx=None, intro="", hero_action=None, refresh: int |
     document = tag("main", heading, *body, id="main", class_="shell main", tabindex="-1", data_refresh=refresh)
     meta = f'<noscript><meta http-equiv="refresh" content="{refresh}"></noscript>' if refresh else ""
     return (f'<!doctype html>\n<html lang="en">\n<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">'
-            f'{meta}<title>{e(title)} · kartsearch</title><link rel="stylesheet" href="/static/kartsearch.css">'
-            '<script src="/static/kartsearch.js" defer></script></head>\n<body>'
+            f'{meta}<title>{e(title)} · {e(APP_NAME)}</title><link rel="stylesheet" href="/static/app.css">'
+            '<script src="/static/app.js" defer></script></head>\n<body>'
             f'{a("#main", "Skip to content", class_="skip")}{header}{document}</body>\n</html>\n')
 
 
@@ -280,7 +281,7 @@ def start(ctx) -> str:
     if active:
         next_url, next_label = f"/projects/{active['id']}/improve", "Open active search"
     elif not setup["can_judge"] or not checked:
-        next_url, next_label = "/setup", "Review setup" if setup["can_judge"] else "Set up kartsearch"
+        next_url, next_label = "/setup", "Review setup" if setup["can_judge"] else "Set up on this PC"
     else:
         next_url, next_label = "/choose", "Create a project"
     return page("Time trial workshop",
@@ -585,7 +586,7 @@ def first(ctx, id_: str) -> str:
                    p(a("/setup", "Complete setup to enable search.")) if not setup_info["ready"] and not searching else None,
                    details("What happens on the first start?", p(BUILDING))) if not q["search_refusal"] else None
     upload = card("Upload a run",
-                   p("Choose a kartsearch run (.json) or a BizHawk movie (.bk2) for this race."),
+                   p("Choose an exported run (.json) or a BizHawk movie (.bk2) for this race."),
                    form(ctx, f"{url}/runs", "Upload and judge", field("Run file", "file", None, "file", accept=".json,.bk2", required=True),
                         upload=True, back=f"{base}/results", disabled=busy, variant="outline"),
                    details("BizHawk movie requirements",

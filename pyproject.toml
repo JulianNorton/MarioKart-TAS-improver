@@ -3,7 +3,7 @@ requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "kartsearch"
+name = "mariokart-tas-improver"
 version = "0.1.0"
 description = "Looks for fast time-trial races in Super Mario Kart (SNES) on your own computer"
 readme = "README.md"
@@ -16,7 +16,7 @@ dependencies = ["numpy==2.3.5", "pillow==12.0.0", "cupy-cuda12x[ctk]==14.2.0"]  
 test = ["pytest"]
 
 [project.scripts]
-kartsearch = "kartsearch.app.__main__:main"
+mariokart-tas-improver = "kartsearch.app.__main__:main"
 
 [tool.setuptools.packages.find]
 include = ["kartsearch*"]

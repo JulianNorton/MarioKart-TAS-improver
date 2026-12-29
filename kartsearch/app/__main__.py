@@ -8,12 +8,13 @@ import signal
 import sys
 import webbrowser
 
+from kartsearch import APP_NAME
 from kartsearch.app.server import PORT, listen
 from kartsearch.app.service import Tool
 
 
 def main(argv=None) -> int:
-    parser = argparse.ArgumentParser(prog="python -m kartsearch.app", description="The local server of kartsearch")
+    parser = argparse.ArgumentParser(prog="mariokart-tas-improver", description=f"The local server of {APP_NAME}")
     parser.add_argument("--port", type=int, default=PORT, help="first port to try (default %(default)s)")
     parser.add_argument("--no-browser", action="store_true", help="do not open the browser")
     args = parser.parse_args(argv)
@@ -27,7 +28,7 @@ def main(argv=None) -> int:
         if not args.no_browser:
             webbrowser.open(url)
         return 0
-    print(f"kartsearch is running. Open {url}\nData folder: {tool.data}\nClose this window (or press Ctrl+C) to stop it.", flush=True)
+    print(f"{APP_NAME} is running. Open {url}\nData folder: {tool.data}\nClose this window (or press Ctrl+C) to stop it.", flush=True)
     for name in ("SIGTERM", "SIGBREAK"):
         if hasattr(signal, name):
             signal.signal(getattr(signal, name), lambda *_: sys.exit(0))

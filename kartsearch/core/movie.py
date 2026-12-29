@@ -18,6 +18,7 @@ import zipfile
 import zlib
 from typing import NamedTuple
 
+from kartsearch import APP_NAME
 from kartsearch.core import maps
 from kartsearch.core.runs import COUNTDOWN
 
@@ -113,7 +114,7 @@ def read(data: bytes, rom_sha1: str | None = None) -> Movie:
 
 def write(words, rom_sha1: str) -> bytes:
     """A movie from power-on with these buttons on controller 1. words: as the emulator gets them from us, so the BOOT frames are put in front."""
-    header = dict(MovieVersion="BizHawk v2.0.0", Author="kartsearch", emuVersion="Version 2.11.1", OriginalEmuVersion="Version 2.11.1", Platform="SNES",
+    header = dict(MovieVersion="BizHawk v2.0.0", Author=APP_NAME, emuVersion="Version 2.11.1", OriginalEmuVersion="Version 2.11.1", Platform="SNES",
                   GameName="Super Mario Kart (USA)", SHA1=rom_sha1.upper(), Core=CORE, rerecordCount=0)
     key = "LogKey:#Reset|Power|#" + "".join(f"P1 {n}|" for n, *_ in PAD)
     log = ["[Input]", key] + ["|..|" + "".join(c if w & b else "." for _, c, b in PAD) + "|" for w in [0] * BOOT + list(words)] + ["[/Input]"]

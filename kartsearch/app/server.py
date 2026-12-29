@@ -1,7 +1,7 @@
 """The local web server: the addresses of DESIGN.md as JSON, and the plain pages of pages.py.
 
 It listens on 127.0.0.1 only. A request must name this computer and this port (Host), may not come from another site (Origin), and may change something only with the
-header "X-Kartsearch: 1" or the token of the plain pages' forms. Nothing from an address reaches the file system unchecked."""
+header "X-MarioKart-TAS-Improver: 1" or the token of the plain pages' forms. Nothing from an address reaches the file system unchecked."""
 from __future__ import annotations
 
 import json
@@ -15,10 +15,12 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
+from kartsearch import APP_NAME
 from kartsearch.app import pages
 from kartsearch.app.jobs import Problem
 
 VERSION, PORT = "0.1.0", 8642
+WRITE_HEADER = "X-MarioKart-TAS-Improver"
 STATIC = Path(__file__).resolve().parent / "static"
 SMALL, UPLOAD, DRAIN = 64 << 10, 6 << 20, 32 << 20
 TYPES = {".css": "text/css", ".js": "text/javascript", ".html": "text/html; charset=utf-8", ".png": "image/png", ".svg": "image/svg+xml", ".json": "application/json",
@@ -67,7 +69,7 @@ def _download(name_data, kind):
 
 # method, address, what it does, one line for GET /api
 ROUTES = [
-    ("GET", "/api", lambda t, r: dict(name="kartsearch", version=VERSION, data=str(t.data), addresses=[f"{m} {plain}" for m, plain, _, _ in ROUTES]), ""),
+    ("GET", "/api", lambda t, r: dict(name=APP_NAME, version=VERSION, data=str(t.data), addresses=[f"{m} {plain}" for m, plain, _, _ in ROUTES]), ""),
     ("GET", "/api/setup", lambda t, r: t.setup(), ""),
     ("POST", "/api/setup", lambda t, r: t.set_setup(r.fields.get("rom"), r.fields.get("emulator"), r.fields.get("share")), ""),
     ("POST", "/api/setup/choose", lambda t, r: t.choose_file(str(r.fields.get("what", ""))), ""),
@@ -163,7 +165,7 @@ class Server(ThreadingHTTPServer):
 
 
 class Handler(BaseHTTPRequestHandler):
-    server_version, sys_version, timeout = "kartsearch", "", 60
+    server_version, sys_version, timeout = "MarioKart-TAS-Improver", "", 60
 
     def log_message(self, format, *args):
         pass
@@ -313,10 +315,10 @@ class Handler(BaseHTTPRequestHandler):
             fields, files = multipart(raw, b[1].encode("latin-1"))
         elif kind.startswith("application/x-www-form-urlencoded"):
             fields = {k: v[-1] for k, v in parse_qs(raw.decode("utf-8", "replace")).items()}
-        header = self.headers.get("X-Kartsearch") == "1"
+        header = self.headers.get(WRITE_HEADER, self.headers.get("X-Kartsearch")) == "1"
         self.form = not header and "token" in fields
         if not header and not secrets.compare_digest(fields.get("token", "").encode(), server.token.encode()):
-            raise Problem("token", "This request may not change anything: it needs the header 'X-Kartsearch: 1'. On a page of the tool: reload the page and try again", 403)
+            raise Problem("token", f"This request may not change anything: it needs the header '{WRITE_HEADER}: 1'. On a page of the tool: reload the page and try again", 403)
         fields.pop("token", None)
         back = fields.pop("next", "")
         if kind.startswith("application/json") and raw.strip():
@@ -369,7 +371,7 @@ def ours(port: int, data: Path) -> bool:
         opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
         with opener.open(f"http://127.0.0.1:{port}/api", timeout=3) as r:
             got = json.load(r)
-        return got.get("name") == "kartsearch" and got.get("data") == str(data)
+        return got.get("name") in (APP_NAME, "kartsearch") and got.get("data") == str(data)
     except Exception:
         return False
 
