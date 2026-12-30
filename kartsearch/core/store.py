@@ -277,6 +277,34 @@ class Project:
                     continue
         return out
 
+    def best_times(self) -> list[tuple[float, float]]:
+        """Best finishes from the recent log, as (time, frames). The page keeps the last 30 minutes of these."""
+        path = self.folder / "log.jsonl"
+        try:
+            with open(path, "rb") as f:
+                f.seek(0, os.SEEK_END)
+                f.seek(max(f.tell() - 4_000_000, 0))
+                raw = f.read().decode("utf-8", "replace").splitlines()
+        except OSError:
+            return []
+        out = []
+        for line in raw:
+            if not (line.startswith("{") and line.endswith("}")):
+                continue
+            try:
+                row = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            if row.get("what") != "best":
+                continue
+            try:
+                when = time.mktime(time.strptime(str(row.get("at")), "%Y-%m-%d %H:%M:%S"))
+                exact = float(row.get("exact", row.get("frames")))
+            except (TypeError, ValueError, OverflowError):
+                continue
+            out.append((when, exact))
+        return out
+
 
 def _data(given: Path | None) -> Path:
     return Path(given) if given else folder()

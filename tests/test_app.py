@@ -1468,6 +1468,24 @@ def test_a_verdict_that_comes_after_a_cancel_still_files_the_run(data):
     assert not p.held() and len(p.files()) == 1
 
 
+def test_the_improve_page_graphs_the_last_half_hour(pretend):
+    import json
+    w = pretend
+    set_up(w)
+    w.post("/api/projects", dict(map="mc1", driver="mario", laps=5))
+    project = w.tool.project_object("mc1-mario-5")
+    now = time.time()
+    lines = [
+        dict(at=time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(now - 7200)), what="best", exact=3200, frames=3200),
+        dict(at=time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(now - 60)), what="best", exact=2994, frames=2994),
+    ]
+    (project.folder / "log.jsonl").write_text("".join(json.dumps(line) + "\n" for line in lines), encoding="utf-8")
+    improve = w.get("/projects/mc1-mario-5/improve")
+    assert b"project-banner featured" in improve and b"Last 30 minutes" in improve and b"faster" in improve
+    assert b'points="8.0,' in improve
+    assert b"Last 30 minutes" not in w.get("/projects/mc1-mario-5/results")
+
+
 def test_the_learned_search_has_a_button(pretend):
     w = pretend
     set_up(w)

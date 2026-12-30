@@ -1168,6 +1168,10 @@ class Tool:
     def log(self, id_: str, limit: int = 100) -> dict:
         return dict(items=self.project_object(id_).lines(limit))
 
+    def best_marks(self, id_: str) -> list[tuple[float, float]]:
+        """Best finishes from the project's log, for the progress graph."""
+        return self.project_object(id_).best_times()
+
     def lines(self, id_: str) -> dict:
         """What is being tried right now and the best run so far, as lines on the map (pixels of map.png)."""
         p = self.project_object(id_)

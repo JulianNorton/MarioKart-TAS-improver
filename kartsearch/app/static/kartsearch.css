@@ -226,6 +226,18 @@ header a:hover, .tools-nav a[aria-current] { color: var(--mint); }
 .featured .metric-value { color: var(--foreground); text-decoration-thickness: 0.05em; text-decoration-color: var(--input); }
 .featured .metric-value:hover { text-decoration-color: currentColor; }
 .featured .lead .race-clock { font-size: var(--text-race); letter-spacing: -0.02em; }
+.featured [data-live="progress"] { grid-column: 1 / -1; }
+.progress-spark { margin: 0; color: var(--muted-foreground); }
+.progress-spark.good { color: var(--primary); }
+.spark { position: relative; }
+.progress-spark svg { display: block; width: 100%; height: 4.5rem; background: var(--card); border: var(--hairline) solid var(--border); border-radius: var(--radius-md); }
+.spark-dot { position: absolute; width: 1.25rem; height: 1.25rem; transform: translate(-50%, -50%); border: 0; border-radius: 999px; background: transparent; color: inherit; }
+.spark-dot::before { content: ""; position: absolute; inset: 0.28rem; border-radius: inherit; background: currentColor; box-shadow: 0 0 0 2px var(--card); }
+.spark-tip { position: absolute; z-index: 2; right: -0.15rem; bottom: calc(100% + 0.35rem); padding: 0.375rem 0.75rem; border-radius: var(--radius-md); background: var(--primary); color: var(--primary-foreground); font-size: 0.75rem; font-weight: 500; line-height: 1.2; white-space: nowrap; opacity: 0; pointer-events: none; box-shadow: 0 0.25rem 0.75rem #0000001f; }
+.spark-tip::after { content: ""; position: absolute; right: 0.45rem; top: 100%; border: 0.3rem solid transparent; border-top-color: var(--primary); }
+.spark-dot:hover .spark-tip, .spark-dot:focus-visible .spark-tip { opacity: 1; }
+.progress-spark figcaption { margin-top: 0.25rem; color: var(--muted-foreground); font-size: var(--text-label); }
+.progress-spark.good figcaption { color: var(--accent-foreground); }
 .metric-gain { display: block; font-size: var(--text-body); font-weight: 650; font-variant-numeric: tabular-nums; }
 .metric-gain.good { color: var(--accent-foreground); }
 

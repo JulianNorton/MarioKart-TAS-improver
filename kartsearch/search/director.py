@@ -50,7 +50,14 @@ class Director:
         """bench: what the card does (search/bench.py). judge: core.judge.Judge; without one nothing is asked of the real game."""
         self.project, self.info, self.bench, self.talk, self.way = project, project.info, bench, talk, way
         known = store.read(project.folder / "search.json", {})
-        self.families, self.jobs, self.spent, self.tries = known.get("families", []), known.get("jobs", 0), known.get("spent", 0.0), known.get("tries", 0)
+        self.families, self.jobs, self.spent = known.get("families", []), known.get("jobs", 0), known.get("spent", 0.0)
+        saved = int(known.get("tries", 0) or 0)
+        shown = self.talk.status.get("tries", saved) if self.talk is not None else saved
+        try:
+            shown = int(shown or 0)
+        except (TypeError, ValueError):
+            shown = saved
+        self.tries = max(saved, shown)               # a count the page already showed is kept, even if the stop came before search.json
         self.rng = np.random.default_rng(seed if seed is not None else [self.jobs, time.time_ns() % 2 ** 32])
         self.bad = set(known.get("bad", []))            # runs on which nothing may be built: refused, or driven differently by the game
         self.odd = dict(known.get("odd", {}))           # {run: why}: refused because of unknown memory only, although the game drove them exactly like our copy. They never count, but the search may go on from them
@@ -352,9 +359,11 @@ class Director:
         how = dict(karts=int(r.choice([60, 100, 100, 200])) * 1000, hold=int(r.choice([3, 4, 4, 5, 6])), fear=float(r.choice([0, 1, 2, 3, 4])), reach=float(r.choice([60, 66, 72])),
                    noise=float(r.choice([0, 1, 2, 4])), seed=int(r.integers(1 << 30))) if self.jobs > 1 else dict(karts=100_000, hold=4, fear=3.0, reach=66.0, noise=1.0, seed=int(r.integers(1 << 30)))
         longest, launch = 2500 * self.info["laps"], self.launch() if self.families else None         # the very first run begins as people usually do
+        before = self.bench.tries
 
         def say(_, q):
-            self.talk.tell(job=self.talk.status["job"] | dict(base=q["frame"], lap=q["lap"], at=[q["x"], q["y"]], part=min(q["frame"] / (self.champion.exact if self.champion else longest / 2), 1)))
+            self.talk.tell(job=self.talk.status["job"] | dict(base=q["frame"], lap=q["lap"], at=[q["x"], q["y"]], part=min(q["frame"] / (self.champion.exact if self.champion else longest / 2), 1)),
+                           tries=self.tries + self.bench.tries - before)
         self.talk.tell(job=dict(what="first run", family=number, why="Looking for a new line from nothing" if self.families else "Looking for a first run", how=how, since=time.time()), lines=[])
         bound = None if self.champion is None else self.champion.exact
         pads = self.bench.first(say, **how, **(dict(launch=launch) if launch else {}), bound=bound)
