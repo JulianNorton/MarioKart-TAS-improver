@@ -50,7 +50,14 @@ class Director:
         """bench: what the card does (search/bench.py). judge: core.judge.Judge; without one nothing is asked of the real game."""
         self.project, self.info, self.bench, self.talk, self.way = project, project.info, bench, talk, way
         known = store.read(project.folder / "search.json", {})
-        self.families, self.jobs, self.spent, self.tries = known.get("families", []), known.get("jobs", 0), known.get("spent", 0.0), known.get("tries", 0)
+        self.families, self.jobs, self.spent = known.get("families", []), known.get("jobs", 0), known.get("spent", 0.0)
+        saved = int(known.get("tries", 0) or 0)
+        shown = self.talk.status.get("tries", saved) if self.talk is not None else saved
+        try:
+            shown = int(shown or 0)
+        except (TypeError, ValueError):
+            shown = saved
+        self.tries = max(saved, shown)               # a count the page already showed is kept, even if the stop came before search.json
         self.rng = np.random.default_rng(seed if seed is not None else [self.jobs, time.time_ns() % 2 ** 32])
         self.bad = set(known.get("bad", []))            # runs on which nothing may be built: refused, or driven differently by the game
         self.odd = dict(known.get("odd", {}))           # {run: why}: refused because of unknown memory only, although the game drove them exactly like our copy. They never count, but the search may go on from them
@@ -352,9 +359,11 @@ class Director:
         how = dict(karts=int(r.choice([60, 100, 100, 200])) * 1000, hold=int(r.choice([3, 4, 4, 5, 6])), fear=float(r.choice([0, 1, 2, 3, 4])), reach=float(r.choice([60, 66, 72])),
                    noise=float(r.choice([0, 1, 2, 4])), seed=int(r.integers(1 << 30))) if self.jobs > 1 else dict(karts=100_000, hold=4, fear=3.0, reach=66.0, noise=1.0, seed=int(r.integers(1 << 30)))
         longest, launch = 2500 * self.info["laps"], self.launch() if self.families else None         # the very first run begins as people usually do
+        before = self.bench.tries
 
         def say(_, q):
-            self.talk.tell(job=self.talk.status["job"] | dict(base=q["frame"], lap=q["lap"], at=[q["x"], q["y"]], part=min(q["frame"] / (self.champion.exact if self.champion else longest / 2), 1)))
+            self.talk.tell(job=self.talk.status["job"] | dict(base=q["frame"], lap=q["lap"], at=[q["x"], q["y"]], part=min(q["frame"] / (self.champion.exact if self.champion else longest / 2), 1)),
+                           tries=self.tries + self.bench.tries - before)
         self.talk.tell(job=dict(what="first run", family=number, why="Looking for a new line from nothing" if self.families else "Looking for a first run", how=how, since=time.time()), lines=[])
         bound = None if self.champion is None else self.champion.exact
         pads = self.bench.first(say, **how, **(dict(launch=launch) if launch else {}), bound=bound)
@@ -577,13 +586,90 @@ class Director:
             self.spent, self.tries = self.spent + self.bench.worked - worked, self.tries + self.bench.tries - tried
         self.note()
 
+    def seed_run(self) -> Run | None:
+        """The 49\"66 sample when this project is that race, otherwise the best run already here."""
+        from kartsearch.search.learn import record_run
+        sample = record_run()
+        info = self.info
+        if sample and sample.map == info["map"] and sample.driver == info["driver"] and int(sample.laps) == int(info["laps"]):
+            self.project.add(sample)
+            self.seen.add(sample.id)
+            return sample
+        return self.champion
+
+    def prepare_learn(self) -> None:
+        """Fits the residual, then the loop polishes with it. The game still decides whether a time counts."""
+        seed = self.seed_run()
+        if seed is None:
+            self.talk.finish("There is no run to learn from")
+            raise Stopped("There is no run to learn from")
+        if self.champion is None or seed.exact < self.champion.exact:
+            self.champion = seed
+        self.learn_seed = seed
+        self.family_of(seed)
+        self.project.log("learn", f"Learning from {seed.time} ({seed.exact:.3f} frames) by driving small changes and fitting which states had less time left. "
+                         "The game is the judge. The time to beat is 49\"66.")
+
+        def say(i, n):
+            self.talk.tell(job=dict(what="learn", why=f"Driving perturbation {i + 1} of {n}", since=time.time()))
+
+        n = self.bench.study(seed, say, self.talk.share)
+        changed = int(np.count_nonzero(self.bench.learned)) if getattr(self.bench, "learned", None) is not None else 0
+        if n == 0:
+            self.project.log("learn", "No perturbation finished, so the value is unchanged and this search is ordinary polishing.")
+        else:
+            self.project.log("learn", f"{n} perturbations finished. {changed} kart states got a learned value.")
+
+    def learn_line(self) -> Run:
+        """The run to polish: the learned seed, or a run that has already beaten it."""
+        seed = self.learn_seed
+        best = self.champion
+        if best is not None and best.exact < seed.exact:
+            return best
+        return seed
+
+    def say_record(self, run: Run) -> None:
+        mark = '49"66'
+        if run.map == "mc1" and run.driver == "dkjr" and run.laps == 5 and run.frames < 2992:
+            self.project.log("learn", f"The tool's clock reads {run.time}, faster than {mark}. The game still has to confirm it.")
+        else:
+            self.project.log("learn", f"The tool's clock reads {run.time} ({run.exact:.3f} frames). That is not faster than {mark}.")
+
+    def learn_turn(self) -> None:
+        """One polish of the whole race with the learned value, looking a little further off the line."""
+        self.talk.share()
+        self.hear()
+        line = self.learn_line()
+        family = self.family_of(line)
+        before = self.champion.id if self.champion else None
+        worked, tried = self.bench.worked, self.bench.tries
+        self.jobs += 1
+        try:
+            self.polish(family, 4, "Learned value: the whole race, a little further off the line", guests=self.guests(family), near=240, heat=1.0)
+        finally:
+            self.spent, self.tries = self.spent + self.bench.worked - worked, self.tries + self.bench.tries - tried
+        self.note()
+        now = self.champion
+        if now and now.id != before:
+            self.say_record(now)
+
     def run(self) -> None:
         """Until the user, a limit or trouble ends it."""
         self.fetch()
         troubles = 0
+        if self.way == "learn":
+            try:
+                self.prepare_learn()
+            except Stopped as why:
+                self.note()
+                self.talk.finish(str(why))
+                return
         while True:
             try:
-                self.turn()
+                if self.way == "learn":
+                    self.learn_turn()
+                else:
+                    self.turn()
                 troubles = 0
             except Stopped as why:
                 self.note()
@@ -637,7 +723,10 @@ def search(project: store.Project, keeper: int, again: bool) -> int:
         talk.on_pause.append(Bench.rest)
         talk.tell(job=dict(what="start", phase="compiling", why="Compiling programs for the graphics card", since=time.time()))
         bench = Bench(Starts(folder.parents[1] / "starts", for_search), files.rom(), project.info["map"], project.info["driver"], project.info["laps"], talk.share, time.time_ns() % 2 ** 31)
-        director = Director(project, bench, talk, Judge(folder, Starts(folder.parents[1] / "starts", for_judge)))
+        way = project.control().get("way") or "mixture"
+        if way not in (*WAYS, "learn"):
+            way = "mixture"
+        director = Director(project, bench, talk, Judge(folder, Starts(folder.parents[1] / "starts", for_judge)), way=way)
     except Stopped as why:
         talk.finish(str(why))
         return 0

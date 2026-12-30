@@ -10,6 +10,7 @@ from urllib.parse import urlencode
 
 from kartsearch import APP_NAME
 from kartsearch.app.jobs import Problem
+from kartsearch.app.progress import last_half_hour, sparkline
 from kartsearch.core import maps, times
 
 STEPS = (("/setup", "Set up"), ("/choose", "Choose"), ("/first", "First run"), ("/improve", "Improve"), ("/results", "Results"))
@@ -508,7 +509,7 @@ def search_status(s: dict, share: float, improvement: Html | None) -> Html:
                  live("session-improvement", improvement))
 
 
-def head(ctx, q: dict, *, featured=False) -> Html:
+def head(ctx, q: dict, *, featured=False, progress=None) -> Html:
     best, sure = q["best"], q["best_verified"]
     base = f"/projects/{q['id']}"
     off = q["search"].get("uncounted")
@@ -542,6 +543,7 @@ def head(ctx, q: dict, *, featured=False) -> Html:
         tag("section", tag("div", a(base, q["map_name"], class_="project-name", aria_current="page" if ctx.path == base else None),
                            p(f"{q['driver_name']} · {q['laps']} {'lap' if q['laps'] == 1 else 'laps'}"), class_="project-identity"),
             live("records", tag("dl", *records, class_="records")),
+            live("progress", progress) if progress is not None else None,
             class_="project-banner featured" if featured else "project-banner", aria_label="Project summary"),
         alert(p(q["search_refusal"])) if q["search_refusal"] else None,
         alert(p("The judge cannot confirm races on this map yet.")) if not q["judge_can_confirm"] else None,
@@ -682,6 +684,12 @@ def improve(ctx, id_: str) -> str:
                     job_link(ctx, running) if can_begin and gpu_busy else None,
                     form(ctx, action, start_button, *limits(share, s.get("minutes") or ""), want="run", back=back,
                          disabled=not setup_info["ready"] or gpu_busy) if can_begin else None,
+                    form(ctx, action, "Test learned search", *limits(share, s.get("minutes") or ""), want="learn", back=back,
+                         disabled=not setup_info["ready"] or gpu_busy) if can_begin else None,
+                    (p('Learns from perturbed drives of the 49"66 Donkey Kong Jr. five-lap Mario Circuit 1 record, then polishes with that value. The game still judges the time.')
+                     if q["map"] == "mc1" and q["driver"] == "dkjr" and q["laps"] == 5 else
+                     p('Learns from the best run in this project, then polishes with that value. The 49"66 test is Mario Circuit 1, Donkey Kong Jr., 5 laps.'))
+                    if can_begin else None,
                     p(a("/setup", "Complete setup to enable search.")) if can_begin and not setup_info["ready"] else None,
                     actions(form(ctx, action, "Pause search", want="pause", back=back, variant="outline") if state in ("starting", "running") else None,
                             form(ctx, action, "Stop search", want="stop", back=back, variant="destructive")) if can_stop else None)
@@ -709,7 +717,9 @@ def improve(ctx, id_: str) -> str:
                       [[f["id"], f["step"], join(f"{race_time(times.total(ceil(f['exact'])))} ({ceil(f['exact']):,} frames)",
                        " (not counted)" if f.get("refused") else None)] for f in s["families"]], numeric=(0, 1, 2)))
     log = table(["When", "Event", "Details"], [[x.get("at"), plain(x.get("what")), plain(x.get("text"))] for x in entries[::-1][:30]]) if entries else p("Search events will appear here.")
-    return page("Improve", head(ctx, q, featured=True), search_status(s, share, session_improvement(id_, improvement)),
+    now = time.time()
+    graph = Html(sparkline(last_half_hour(ctx.tool.best_marks(id_), now, (q["best"] or {}).get("exact")), now=now))
+    return page("Improve", head(ctx, q, featured=True, progress=graph), search_status(s, share, session_improvement(id_, improvement)),
                 tag("div", tag("div", controls, card("Time won per lap", live("lap-times", laps)), class_="stack"),
                     card("Track map", live("map", map_view)), class_="split search-grid"),
                 live("lines", lines), live("shortcuts", shortcut_part(ctx, id_)),

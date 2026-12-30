@@ -1466,3 +1466,36 @@ def test_a_verdict_that_comes_after_a_cancel_still_files_the_run(data):
     judge = types.SimpleNamespace(check=lambda run: dict(verdict="verified", crossings=run.crossings), trace=lambda run: None)
     tool._judged(job, p, run, judge)
     assert not p.held() and len(p.files()) == 1
+
+
+def test_the_improve_page_graphs_the_last_half_hour(pretend):
+    import json
+    w = pretend
+    set_up(w)
+    w.post("/api/projects", dict(map="mc1", driver="mario", laps=5))
+    project = w.tool.project_object("mc1-mario-5")
+    now = time.time()
+    lines = [
+        dict(at=time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(now - 7200)), what="best", exact=3200, frames=3200),
+        dict(at=time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(now - 60)), what="best", exact=2994, frames=2994),
+    ]
+    (project.folder / "log.jsonl").write_text("".join(json.dumps(line) + "\n" for line in lines), encoding="utf-8")
+    improve = w.get("/projects/mc1-mario-5/improve")
+    assert b"project-banner featured" in improve and b"Last 30 minutes" in improve and b"faster" in improve
+    assert b'points="8.0,' in improve
+    assert b"Last 30 minutes" not in w.get("/projects/mc1-mario-5/results")
+
+
+def test_the_learned_search_has_a_button(pretend):
+    w = pretend
+    set_up(w)
+    w.post("/api/projects", dict(map="mc1", driver="dkjr", laps=5))
+    page = w.get("/projects/mc1-dkjr-5/improve")
+    assert b"Start the search" in page and b"Test learned search" in page and b"49&quot;66" in page
+    w.post("/api/projects/mc1-dkjr-5/search", dict(want="learn", minutes=1))
+    control = w.tool.project_object("mc1-dkjr-5").control()
+    assert control["want"] == "run" and control["way"] == "learn"
+    w.post("/api/projects/mc1-dkjr-5/search", dict(want="stop"))
+    w.post("/api/projects/mc1-dkjr-5/search", dict(want="run", minutes=1))
+    assert w.tool.project_object("mc1-dkjr-5").control()["way"] == "mixture"
+    w.post("/api/projects/mc1-dkjr-5/search", dict(want="stop"))

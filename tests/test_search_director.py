@@ -876,3 +876,30 @@ def test_a_first_run_stops_once_its_best_hope_is_too_slow():
     from kartsearch.search.find import behind
     assert behind(1000, -2200, 3000)
     assert not behind(1000, -2000, 3000)
+
+
+def test_drives_tried_moves_during_a_first_run_and_does_not_fall_after_a_stop(project):
+    """The page's number follows drives as a first run makes them, and a stop keeps a count the page already showed."""
+    class Counting(FakeBench):
+        def first(self, say, **how):
+            self.tries += 500
+            say("first run", dict(frame=100, lap=1, x=1, y=2))
+            self.during = project.status().get("tries")
+            return drive_of(3200, 1)
+
+        def improve(self, run, guests, say, start=0, seconds=1, **how):
+            self.tries += 800
+            say("stretch", dict(base=10, frames=208, leads=[0.0], end=run.exact, alive=1.0, lines=[]))
+            self.during_polish = project.status().get("tries")
+            return run.buttons, 0.0
+
+    bench = Counting()
+    d = make(project, bench)
+    d.turn()
+    assert bench.during == 500
+    d.polish(d.family_of(d.champion), 1, "interrupted")
+    assert bench.during_polish == 1300
+    shown = project.status()["tries"]
+    assert shown == 1300
+    resumed = make(project, FakeBench())
+    assert resumed.tries == shown
