@@ -11,6 +11,8 @@ MAPS: dict[str, str] = {"mc2": "the road goes over a jump ramp, and our copy of 
 
 def search_refusal(driver: str, map_: str | None = None) -> str | None:
     """Why no search is possible with this driver (on this map), as a sentence for people. None: it is possible."""
+    if driver in maps.KARTS:
+        return "No search with this glitch driver yet: the simulator does not model corrupted kart statistics or the instant-finish switch"
     if driver in DRIVERS:
         return f"No search with {maps.DRIVERS[driver].name} yet: {DRIVERS[driver]}"
     if map_ in MAPS:

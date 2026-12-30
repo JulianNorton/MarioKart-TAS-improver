@@ -116,8 +116,10 @@ def write(words, rom_sha1: str) -> bytes:
     """A movie from power-on with these buttons on controller 1. words: as the emulator gets them from us, so the BOOT frames are put in front."""
     header = dict(MovieVersion="BizHawk v2.0.0", Author=APP_NAME, emuVersion="Version 2.11.1", OriginalEmuVersion="Version 2.11.1", Platform="SNES",
                   GameName="Super Mario Kart (USA)", SHA1=rom_sha1.upper(), Core=CORE, rerecordCount=0)
-    key = "LogKey:#Reset|Power|#" + "".join(f"P1 {n}|" for n, *_ in PAD)
-    log = ["[Input]", key] + ["|..|" + "".join(c if w & b else "." for _, c, b in PAD) + "|" for w in [0] * BOOT + list(words)] + ["[/Input]"]
+    words = list(words)  # Inspecting the pads must not consume an input iterator.
+    pads = 2 if any(w > 0xFFFF for w in words) else 1           # pad 1 + 65536 * pad 2: only the way to the glitch driver uses the second one
+    key = "LogKey:#Reset|Power|" + "".join("#" + "".join(f"P{i + 1} {n}|" for n, *_ in PAD) for i in range(pads))
+    log = ["[Input]", key] + ["|..|" + "".join("".join(c if w >> 16 * i & b else "." for _, c, b in PAD) + "|" for i in range(pads)) for w in [0] * BOOT + list(words)] + ["[/Input]"]
     out = io.BytesIO()
     with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
         z.writestr("Header.txt", "".join(f"{k} {v}\n" for k, v in header.items()))

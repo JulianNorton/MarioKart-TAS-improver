@@ -49,7 +49,7 @@ class Lost(Exception):
 
 
 class Director:
-    def __init__(self, project: store.Project, bench, talk: Talk, judge=None, seed: int | None = None, way: str = "mixture"):
+    def __init__(self, project: store.Project, bench, talk: Talk, judge=None, seed: int | None = None, way: str = "mixture", fresh: bool = True):
         """bench: what the card does (search/bench.py). judge: core.judge.Judge; without one nothing is asked of the real game."""
         self.project, self.info, self.bench, self.talk, self.way = project, project.info, bench, talk, way
         known = store.read(project.folder / "search.json", {})
@@ -61,6 +61,8 @@ class Director:
         except (TypeError, ValueError):
             shown = saved
         self.tries = max(saved, shown)               # a count the page already showed is kept, even if the stop came before search.json
+        if self.talk is not None and (fresh or "session_tries" not in self.talk.status):
+            self.talk.status["session_tries"] = self.tries          # drives before this search; a card restart keeps the earlier mark
         self.rng = np.random.default_rng(seed if seed is not None else [self.jobs, time.time_ns() % 2 ** 32])
         self.bad = set(known.get("bad", []))            # runs on which nothing may be built: refused, or driven differently by the game
         self.odd = dict(known.get("odd", {}))           # {run: why}: refused because of unknown memory only, although the game drove them exactly like our copy. They never count, but the search may go on from them
@@ -753,7 +755,7 @@ def search(project: store.Project, keeper: int, again: bool) -> int:
         way = project.control().get("way") or "mixture"
         if way not in SEARCH_WAYS:
             way = "mixture"
-        director = Director(project, bench, talk, Judge(folder, Starts(folder.parents[1] / "starts", for_judge)), way=way)
+        director = Director(project, bench, talk, Judge(folder, Starts(folder.parents[1] / "starts", for_judge)), way=way, fresh=not again)
     except Stopped as why:
         talk.finish(str(why))
         return 0

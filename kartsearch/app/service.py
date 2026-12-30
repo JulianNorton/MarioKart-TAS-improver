@@ -29,7 +29,7 @@ from kartsearch.app.queue import Queue
 from kartsearch.app.jobs import Jobs, Problem, Searches
 from kartsearch.core import files, maps, movie, picture, runs, store, times
 from kartsearch.engine.known import search_refusal
-from kartsearch.core.starts import Starts
+from kartsearch.core.glitch import Starts, drive
 
 TOOL = Path(__file__).resolve().parents[2]
 SAMPLES = TOOL / "samples"
@@ -393,6 +393,8 @@ class Tool:
             raise Problem("choice", "Choose a map")
         if driver not in maps.DRIVERS:
             raise Problem("choice", "Choose a driver")
+        if driver in maps.KARTS:
+            raise Problem("not-possible", search_refusal(driver), 409)
         try:
             count = int(drives)
             if not 1 <= count <= 200:
@@ -506,6 +508,8 @@ class Tool:
 
     # ---- runs
     def _crossings(self, p: store.Project, run: runs.Run, v: dict | None) -> list[float]:
+        if run.driver == "instant":
+            return []  # The debug switch skips laps rather than recording crossings.
         if v and v.get("verdict") == "verified" and v.get("crossings"):
             return [float(c) for c in v["crossings"][:run.laps]]
         return run.crossings[:run.laps]
@@ -536,9 +540,12 @@ class Tool:
         v = self._verdict(judge, run)
         crossings = self._crossings(p, run, v)
         whole = len(crossings) >= run.laps
+        attempt = self._last_attempt(p, run.id) or {}
+        instant_finish = attempt.get("frame") if run.driver == "instant" and run.laps == 5 and attempt.get("kind") == "glitch" else None
+        end = crossings[-1] if whole else instant_finish
         cut = [0, *(ceil(c) for c in crossings)]
-        return dict(id=run.id, time=times.total(ceil(crossings[-1])) if whole else None, frames=ceil(crossings[-1]) if whole else None,
-                    exact=crossings[-1] if whole else None, laps=times.laps(crossings) if whole else [], lap_frames=[b - a for a, b in zip(cut, cut[1:])] if whole else [],
+        return dict(id=run.id, time=times.total(ceil(end)) if end is not None else None, frames=ceil(end) if end is not None else None,
+                    exact=end, laps=times.laps(crossings) if whole else [], lap_frames=[b - a for a, b in zip(cut, cut[1:])] if whole else [],
                     source=run.source, made=run.made,
                     verdict=v.get("verdict") if v else None, reason=v.get("reason") if v else None, verified=bool(v) and v.get("verdict") == "verified",
                     old_verdict=p.said(run.id) if judge is not None and v is None else None, counted=run.id not in p.uncounted() and (v or {}).get("verdict") != "refused", place=place,
@@ -563,6 +570,9 @@ class Tool:
                 v = self._verdict(judge, run)
                 crossings = self._crossings(p, run, v)
                 whole = len(crossings) >= run.laps
+                attempt = self._last_attempt(p, run.id) or {}
+                instant_finish = attempt.get("frame") if run.driver == "instant" and run.laps == 5 and attempt.get("kind") == "glitch" else None
+                end = crossings[-1] if whole else instant_finish
                 verified = bool(v) and v.get("verdict") == "verified"
                 has_way = self._has_usable_way(p, run.id, v)
                 comparable = whole and has_way
@@ -572,8 +582,8 @@ class Tool:
                     reason = "This run has no saved path or game trace yet: judge it first"
                 else:
                     reason = None
-                item = dict(id=run.id, time=times.total(ceil(crossings[-1])) if whole else None, frames=ceil(crossings[-1]) if whole else None,
-                            exact=crossings[-1] if whole else None, time_kind=("verified" if verified else "estimated") if whole else None,
+                item = dict(id=run.id, time=times.total(ceil(end)) if end is not None else None, frames=ceil(end) if end is not None else None,
+                            exact=end, time_kind=("verified" if verified else "estimated") if end is not None else None,
                             source=run.source, made=run.made, verdict=v.get("verdict") if v else None, verified=verified,
                             old_verdict=p.said(run.id) if judge is not None and v is None else None,
                             counted=run.id not in p.uncounted() and (v or {}).get("verdict") != "refused",
@@ -800,6 +810,14 @@ class Tool:
     # ---- judging, uploads, own drive, watching
     def _judged(self, job, p: store.Project, run: runs.Run, judge, text: str = "The real game drives the run twice (about a minute or two)") -> dict:
         """Lets the judge drive the run and files it by the answer."""
+        if run.driver in maps.KARTS:                   # such a race never counts beside the normal ones, so the judge is not asked; the real game only gives the time
+            job.say("The real game drives the run once")
+            run, verdict, way = drive(run, Starts(self.data / "starts", self.emulator(), job.say))
+            p.put_path(run.id, way)
+            p.hold(run)
+            self._record_attempt(p, run.id, verdict)
+            p.log("refused", verdict["reason"], id=run.id, frame=verdict.get("frame"))
+            return dict(run=run.id, verdict=verdict)
         job.say(text)
         v = judge.check(run)
         if job.cancelled.is_set() and v.get("verdict") != "verified":      # a verdict that came all the same is on the disk, so the run is filed by it
@@ -831,6 +849,9 @@ class Tool:
 
     def _unjudged(self, p: store.Project, judge) -> list[str]:
         """The runs about which no verdict holds, the fastest first."""
+        if p.info["driver"] in maps.KARTS:
+            return [store.run_id(f) for f in p.files() + p.held()
+                    if (store.last_attempt(p.folder, store.run_id(f)) or {}).get("kind") != "glitch"]
         out = []
         for f in p.files() + p.held():
             id_ = store.run_id(f)
@@ -902,6 +923,8 @@ class Tool:
     def upload(self, id_: str, data: bytes) -> dict:
         """A run file or a BizHawk movie from anybody. Nothing in it is believed; the real game decides."""
         p = self.project_object(id_)
+        if data[:2] == b"PK" and p.info["driver"] in maps.KARTS:
+            raise Problem("bad-movie", "Movies with a glitch driver cannot be read: they are too long and need both controllers. Upload the run file (.json) of this tool")
         if not data:
             raise Problem("no-file", "No file was sent: choose a run file (.json) or a BizHawk movie (.bk2)")
         return self._upload_movie(p, data) if data[:2] == b"PK" else self._upload_run(p, self._read_run(data), "uploaded run file")
@@ -1003,7 +1026,7 @@ class Tool:
 
         def work(job):
             job.say("Getting the start of the race")
-            start = Starts(self.data / "starts", em).get(map_, driver)
+            start = Starts(self.data / "starts", em, job.say).get(map_, driver)
             job.say("Click into the emulator window and press the space bar (gamepad: Start): then the countdown begins. The window closes by itself a few seconds after the finish")
             rows = em.drive(start.state, laps, seconds=seconds)
             job.say("Reading what you drove")
@@ -1042,7 +1065,7 @@ class Tool:
 
         def work(job):
             job.say("Getting the start of the race")
-            start = Starts(self.data / "starts", em).get(run.map, run.driver, run.wait)
+            start = Starts(self.data / "starts", em, job.say).get(run.map, run.driver, run.wait)
             job.say("The run plays in the emulator window. Close the window when you have seen enough")
             em.watch(run.words() + [0] * AFTER_FINISH, runs.COUNTDOWN, state=start.state, seconds=seconds)
             return dict(run=run.id)
@@ -1096,7 +1119,7 @@ class Tool:
 
         def work(job):
             job.say("Getting the start of the race")
-            start = Starts(self.data / "starts", em).get(run.map, run.driver, run.wait)
+            start = Starts(self.data / "starts", em, job.say).get(run.map, run.driver, run.wait)
             words = run.words() + [0] * AFTER_VIDEO
             if shutil.disk_usage(self.data).free < 3 << 30:
                 raise Problem("disk", "There is too little space on the disk of the data folder: an export needs 3 GB for a while")

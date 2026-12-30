@@ -54,7 +54,7 @@ while True:
         put("stopped", why="Stopped by the user"); break
     if control.get("minutes") and time.time() - began > 60 * control["minutes"]:     # like the real one: it ends when its time is over
         put("stopped", why="The time that the user gave is over"); break
-    put("paused" if control["want"] == "pause" else "running", jobs=1, tries=1000, spent=2.0, job=dict(what="polish", why="Family 1 climbs: every stretch (pretending)", part=.5, at=[100, 200]),
+    put("paused" if control["want"] == "pause" else "running", jobs=1, tries=1000, session_tries=400, spent=2.0, job=dict(what="polish", why="Family 1 climbs: every stretch (pretending)", part=.5, at=[100, 200]),
         lines=[[[400, 800], [480, 820]]], families=[dict(id=1, step=2, exact=610.5)])
     time.sleep(.05)
 '''
@@ -326,7 +326,7 @@ def test_every_address(pretend, tmp_path):
     assert w.done(w.post("/api/setup/sample", status=202))["result"]["verdict"]["verdict"] == "verified"
     assert w.get("/api/setup")["sample"]["verdict"] == "verified"
     choices = w.get("/api/choices")
-    assert len(choices["maps"]) == 20 and len(choices["drivers"]) == 8
+    assert len(choices["maps"]) == 20 and len(choices["drivers"]) == 11
 
     made = w.post("/api/projects", dict(map="mc1", driver="mario", laps=5))
     assert made["id"] == "mc1-mario-5" and made["best"] is None and made["search"]["state"] == "stopped"
@@ -433,7 +433,8 @@ def test_every_address(pretend, tmp_path):
     for page in ("", "/first", "/improve", "/results", f"/runs/{fast.id}", f"/compare?a={fast.id}&b={slow.id}"):
         text = w.get("/projects/mc1-mario-5" + page)
         assert b"<h1>" in text and b'<main id="main"' in text and b'src="/static/kartsearch.js"' in text, page
-        assert b'href="/static/kartsearch.css"' in text and b"style=" not in text and b"<style" not in text, page
+        without_spark_positions = re.sub(rb' style="left:[^\"]+;top:[^\"]+"', b'', text)
+        assert b'href="/static/kartsearch.css"' in text and b"style=" not in without_spark_positions and b"<style" not in text, page
     assert b"<h1>" in w.get("/") and w.get("/static/page.js") == b"// the owner's"
     assert w.ask("GET", "/static/kartsearch.css")[2]["Content-Type"] == "text/css"
     assert w.ask("GET", "/static/kartsearch.js")[2]["Content-Type"] == "text/javascript"
@@ -942,7 +943,7 @@ def test_maps_that_are_closed_or_not_confirmed_and_what_the_check_found(pretend,
     monkeypatch.setattr(known, "MAPS", {"mc2": "a jump ramp"})
     text = w.get("/choose")
     assert b"races cannot be confirmed there yet" in text and b"The judge can confirm races on Mario Circuit 1 and Rainbow Road" in text
-    assert b"No search on Mario Circuit 2 yet" not in text and b"can still be" not in text                  # closed: no project can be made, so nothing is promised
+    assert b"No search on Mario Circuit 2 yet" not in text and b"can still be" in text
     store.write(w.tool.data / "maps" / "dp1.json", dict(format=1, map="dp1", driver="mario", equal=True, frames=900, made="today"))
     assert b"drove the same in 900 frames" in w.get("/choose")
     w.post("/api/projects", dict(map="dp1", driver="mario"))
@@ -1029,7 +1030,7 @@ def test_search_startup_recovery_and_conflict_details(pretend):
     running = w.until("mc1-mario-5", "running")
     assert running["startup"] is None and running["remaining_seconds"] is not None and 0 < running["remaining_seconds"] <= 180
     view = w.get("/projects/mc1-mario-5/improve")
-    assert b"Time remaining" in view and b"Pause search" in view and b"Drives tried" in view
+    assert b"Time remaining" in view and b"Pause search" in view and b"Total drives tried" in view and b"600 drives this session" in view
 
     # resource conflict includes recovery metadata and active_project
     err = w.post(f"/api/projects/{other}/search", dict(want="run", minutes=3), status=409)["error"]
@@ -1524,3 +1525,49 @@ def test_the_adaptive_search_has_a_button_and_resumes_in_the_same_mode(pretend):
     w.post("/api/projects/mc1-dkjr-5/search", dict(want="run", minutes=1))
     assert w.tool.project_object("mc1-dkjr-5").control()["way"] == "mixture"
     w.post("/api/projects/mc1-dkjr-5/search", dict(want="stop"))
+def test_a_race_with_the_glitch_driver_is_kept_apart(pretend, monkeypatch):
+    from types import SimpleNamespace
+    w = pretend
+    set_up(w)
+    w.post("/api/projects", dict(map="mc1", driver="barcode"))
+    p = store.Project(w.tool.data / "projects" / "mc1-barcode-5")
+    run = runs.Run("mc1", "barcode", 5, bytes(runs.COUNTDOWN), bytes([1] * 284), [])
+    rows = [[n, 900, 1 << 14, 500, 0, 127 + sum(n >= f for f in (12, 109, 160, 203, 234, 284)), 0, 1200, 0, 0] for n in range(1, 287)]
+    asked = SimpleNamespace(emulator=SimpleNamespace(play=lambda words, go, state=None: dict(trace=rows)), get=lambda *a: SimpleNamespace(state=None))
+    monkeypatch.setattr(service, "Starts", lambda *a: asked)
+    out = w.tool._judged(SimpleNamespace(say=print), p, run, None)                    # no judge is needed: it is never asked
+    v = out["verdict"]
+    assert v["verdict"] == "refused" and "glitch" in v["reason"] and "(284 frames)" in v["reason"] and w.tool.unjudged("mc1-barcode-5") == 0
+    kept = [runs.load(f) for f in p.held()]
+    assert [(r.id, r.frames) for r in kept] == [(run.id, 284)]
+    assert len(p.path(run.id)) == 285 and p.path(run.id)[5].tolist() == [3601, 2000, 1200, 0]
+    assert store.last_attempt(p.folder, run.id)["reason"] == v["reason"]
+    w.post("/api/maps/check", dict(map="mc1", driver="barcode"), status=409)
+    assert len({maps.DRIVERS[k].kind for k in maps.KARTS}) == len(maps.KARTS)           # no run goes from one of these karts to another
+    for k in maps.KARTS:
+        made = w.post("/api/projects", dict(map="mc1", driver=k))
+        assert w.get("/api/projects/" + made["id"])["driver"] == k                      # its address works
+    assert w.get("/api/projects/mc1-barcode-5")["best"] is None and w.get("/projects/mc1-barcode-5", status=200)
+
+
+def test_instant_finish_and_retry_queue(pretend, monkeypatch):
+    from types import SimpleNamespace
+    w = pretend
+    set_up(w)
+    w.post("/api/projects", dict(map="mc1", driver="instant", laps=5))
+    p = store.Project(w.tool.data / "projects" / "mc1-instant-5")
+    run = runs.Run("mc1", "instant", 5, bytes(runs.COUNTDOWN), bytes([1] * 12))
+    rows = [[n, 900, 0, 500, 0, 132 if n < 12 else 133, 0, 1200, 0, 0] for n in range(1, 15)]
+    asked = SimpleNamespace(emulator=SimpleNamespace(play=lambda *a, **k: dict(trace=rows)), get=lambda *a: SimpleNamespace(state=None))
+    monkeypatch.setattr(service, "Starts", lambda *a: asked)
+    p.hold(run)
+    assert w.tool._unjudged(p, None) == [run.id]
+    out = w.tool._judged(SimpleNamespace(say=lambda _: None), p, run, None)
+    assert out["verdict"]["frame"] == 12
+    saved = runs.load(p.held()[0])
+    assert saved.crossings == [] and w.tool._unjudged(p, None) == []
+    summary = w.tool._summary(p, saved, "uploads", None)
+    assert summary["frames"] == 12 and summary["laps"] == []
+    short = runs.Run("mc1", "instant", 1, bytes(runs.COUNTDOWN), bytes([1] * 12))
+    _, verdict, _ = service.drive(short, asked)
+    assert verdict["frame"] is None and "No five-lap" in verdict["reason"]

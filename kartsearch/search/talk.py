@@ -15,7 +15,7 @@ PATIENCE = 0.8                          # seconds that the work has to end by it
 TIDY = .4                               # seconds for stopping emulators and removing files at the end. What is left ends with this program, or is removed at the next start
 
 
-KEPT = ("best", "best_verified", "uncounted", "families", "jobs", "tries", "spent", "restarts", "baseline")       # what a new start still shows until it knows better
+KEPT = ("best", "best_verified", "uncounted", "families", "jobs", "tries", "session_tries", "spent", "restarts", "baseline")       # what a new start still shows until it knows better
 
 
 class Stopped(Exception):

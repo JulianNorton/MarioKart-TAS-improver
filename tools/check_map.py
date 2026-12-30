@@ -20,7 +20,7 @@ from kartsearch.search import mapcheck                  # noqa: E402
 def main() -> int:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("maps", nargs="+", choices=list(maps.MAPS))
-    p.add_argument("--driver", default="dkjr", choices=list(maps.DRIVERS))
+    p.add_argument("--driver", default="dkjr", choices=[d for d in maps.DRIVERS if d not in maps.KARTS])
     p.add_argument("--drives", type=int, default=12)
     p.add_argument("--seed", type=int, default=1)
     a = p.parse_args()

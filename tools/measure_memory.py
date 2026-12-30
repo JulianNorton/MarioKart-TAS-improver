@@ -122,7 +122,7 @@ def main() -> None:
 
     def one(n: int):
         r = random.Random(a.seed * 100003 + n)
-        map_, driver = list(known)[n % len(known)], list(maps.DRIVERS)[n // len(known) % len(maps.DRIVERS)]
+        map_, driver = list(known)[n % len(known)], [d for d in maps.DRIVERS if d not in maps.KARTS][n // len(known) % (len(maps.DRIVERS) - len(maps.KARTS))]
         how = ("tidy", "messy", "messy", "awful", "junk")[n // len(known) % 5]
         calm, foolish = dict(tidy=(900, 60), messy=(400, 150), awful=(150, 400), junk=(30, 9000))[how]
         most, start_ = r.choice((6000, 9000, 15000)) if how != "junk" else r.choice((3000, 6000, 20000)), starts.get(map_, driver)
@@ -134,7 +134,7 @@ def main() -> None:
         return run, honest(run), how
 
     for map_ in known:                                      # the starts one after the other, so that nobody makes the same one twice
-        for driver in maps.DRIVERS:
+        for driver in (d for d in maps.DRIVERS if d not in maps.KARTS):
             starts.get(map_, driver)
     began = time.monotonic()
     with ThreadPoolExecutor(a.at_once) as pool:

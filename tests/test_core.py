@@ -226,3 +226,16 @@ def test_thwomps_on_the_map():
     pixels = np.zeros((1024, 1024, 3), "u1")
     picture.thwomps(pixels, [(604, 60), (604, 52)], [picture.CLEAR, picture.IN_THE_WAY])
     assert tuple(pixels[60, 604]) == picture.CLEAR and tuple(pixels[52, 604]) == picture.IN_THE_WAY and tuple(pixels[56, 604]) == (0, 0, 0)
+def test_the_glitch_driver():
+    from kartsearch.core import maps, movie
+    from kartsearch.engine import known
+    way, opening = maps.way("mc1", "barcode"), maps.glitch_opening()
+    assert way[:len(opening)] == list(opening) and 190_000 < len(opening) < 210_000 and max(opening) > 0xFFFF         # player 2 drives too
+    assert maps.way("mc1", "mario")[-60:] == way[-60:] and max(maps.way("mc1", "mario")) <= 0xFFFF
+    assert "glitch" in known.search_refusal("barcode") and known.search_refusal("mario") is None
+    assert movie.read(movie.write(way[5000:9000], "AB" * 20)).words[movie.BOOT:] == [w & 0xFFFF for w in way[5000:9000]]
+    import io, zipfile
+    log = lambda words: zipfile.ZipFile(io.BytesIO(movie.write(words, "AB" * 20))).read("Input Log.txt").decode().splitlines()
+    two, one = log([maps.B, maps.B << 16]), log([maps.B])
+    assert "P2 B|" in two[1] and "P2" not in one[1] and two[3].split("|")[2:4] == [".......B....", "." * 12] and two[4].split("|")[2:4] == ["." * 12, ".......B...."]
+    assert log(iter([maps.B, maps.B << 16])) == two

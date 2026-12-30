@@ -363,7 +363,7 @@ def choose(ctx) -> str:
                           p(f"The judge can confirm races on {confirmed}."),
                           p("Choose five laps for a full time trial. Shorter projects record the opening laps."),
                           p("Drivers of the same class handle the same way."),
-                          *(p(d["search_refusal"], ". Its runs can still be driven, judged, watched and compared.") for d in c["drivers"] if not d["search"]),
+                          *(p(d["search_refusal"], ". Its runs can still be driven, watched and compared.") for d in c["drivers"] if not d["search"]),
                           *(p(m["search_refusal"], ". Runs there can still be driven, watched and compared.") for m in c["maps"] if m["open"] and not m["search"])),
                     class_="split"),
                 details("All maps and availability", map_table(c["maps"])),
@@ -404,6 +404,13 @@ def which(ctx, step: str, title: str) -> str:
                        state_badge(q["search"]["state"])) for q in projects), class_="project-list")), ctx=ctx)
 
 
+def _whole(value) -> int:
+    try:
+        return int(value or 0)
+    except (TypeError, ValueError):
+        return 0
+
+
 def duration(seconds: float) -> str:
     minutes, seconds = divmod(ceil(max(seconds, 0)), 60)
     hours, minutes = divmod(minutes, 60)
@@ -413,7 +420,11 @@ def duration(seconds: float) -> str:
 
 
 def counters(items, class_="counters") -> Html:
-    return tag("dl", *(tag("div", tag("dt", label_), tag("dd", value)) for label_, value in items), class_=class_)
+    def one(row):
+        label_, value, *more = row
+        return tag("div", tag("dt", label_), tag("dd", value, tag("small", more[0]) if more and more[0] else None))
+
+    return tag("dl", *(one(row) for row in items), class_=class_)
 
 
 def gain_text(gain: float) -> tuple[str, str]:
@@ -479,7 +490,10 @@ def search_status(s: dict, share: float, improvement: Html | None) -> Html:
             stats.append(("Time remaining at pause" if state == "paused" else "Time remaining", budget))
         stats.append(("GPU share", f"{share:.0%}"))
     if "tries" in s:
-        stats.append(("Drives tried", f"{s['tries'] or 0:,}"))
+        total = _whole(s.get("tries"))
+        done = max(0, total - _whole(s.get("session_tries"))) if "session_tries" in s else None
+        note = None if done is None else f"{done:,} {'drive' if done == 1 else 'drives'} this session"
+        stats.append(("Total drives tried", f"{total:,}", note))
     if "jobs" in s:
         stats.append(("Steps finished", s["jobs"]))
     if "spent" in s:
@@ -571,6 +585,7 @@ def project(ctx, id_: str) -> str:
 
 def first(ctx, id_: str) -> str:
     q, running = ctx.tool.project(id_), ctx.tool.jobs.running()
+    instant = q["driver"] == "instant"
     searching = q["search"]["state"] in ACTIVE_SEARCH
     resume = q["search"].get("can_resume")
     earlier, setup_info = ctx.tool.earlier(id_), ctx.tool.setup()
@@ -588,14 +603,16 @@ def first(ctx, id_: str) -> str:
                    p(a("/setup", "Complete setup to enable search.")) if not setup_info["ready"] and not searching else None,
                    details("What happens on the first start?", p(BUILDING))) if not q["search_refusal"] else None
     upload = card("Upload a run",
-                   p("Choose an exported run (.json) or a BizHawk movie (.bk2) for this race."),
-                   form(ctx, f"{url}/runs", "Upload and judge", field("Run file", "file", None, "file", accept=".json,.bk2", required=True),
+                    p("Choose an exported run (.json) for this glitch route." if q["driver"] in maps.KARTS else "Choose an exported run (.json) or a BizHawk movie (.bk2) for this race."),
+                    form(ctx, f"{url}/runs", "Upload and replay" if q["driver"] in maps.KARTS else "Upload and judge", field("Run file", "file", None, "file", accept=".json" if q["driver"] in maps.KARTS else ".json,.bk2", required=True),
                         upload=True, back=f"{base}/results", disabled=busy, variant="outline"),
-                   details("BizHawk movie requirements",
-                           p("Use Snes9x and start recording at power-on. Go through the menus to this map and driver, then finish the race without pausing.")))
+                    details("BizHawk movie requirements",
+                            p("Use Snes9x and start recording at power-on. Go through the menus to this map and driver, then finish the race without pausing.")) if q["driver"] not in maps.KARTS else None)
     drive = card("Drive it yourself",
                   p("Focus the BizHawk window, then press ", tag("kbd", "Space"), " or your gamepad’s ", tag("kbd", "Start"),
-                    " to begin. Finish the race without pausing. The window closes after the finish and the judge checks your run."),
+                     " to begin. Finish the race without pausing. The window closes after the finish and the game replays your run." if q["driver"] in maps.KARTS else
+                     " to begin. Finish the race without pausing. The window closes after the finish and the judge checks your run."),
+                   p("For the instant finish: tap W once as the countdown starts, then hold Z to accelerate through the finish line. W is L and Z is B with the default keys. Use your mapped L and B buttons if you changed them.") if instant else None,
                   form(ctx, f"{url}/drive", "Drive now", back=f"{base}/results", disabled=busy, variant="outline"),
                   details("Driving controls", p(KEYS)))
     return page("First run", head(ctx, q), job_link(ctx, running),
@@ -810,8 +827,7 @@ def run(ctx, id_: str, run_id: str) -> str:
                            [("with", "With controller and lap times"), ("without", "Without, only the game")]), back=back, disabled=emulator_unavailable),
                       *(part for kind, words in (("with", "With overlay"), ("without", "Without overlay")) if videos[kind] for part in (
                           tag("h3", words),
-                          tag("video", id_=f"video-{kind}", src=f"{url}/video.mp4?overlay={kind}", controls="controls", preload="metadata", playsinline="playsinline",
-                              style="width:100%;max-width:60rem;height:auto"),
+                           tag("video", id_=f"video-{kind}", src=f"{url}/video.mp4?overlay={kind}", controls="controls", preload="metadata", playsinline="playsinline", class_="run-video"),
                           actions(button("Play in browser", type_="button", data_play_video=f"video-{kind}"),
                                   form(ctx, url + "/video/show", "Show in folder", back=back, variant="outline", overlay=kind)),
                           p("Saved as ", tag("code", videos[kind]["file"]), f" ({videos[kind]['bytes'] / 1e6:.0f} MB)"))), id_="video"),

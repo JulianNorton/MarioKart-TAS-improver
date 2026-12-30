@@ -41,6 +41,8 @@ The sample race in this folder (49"66) shows that Mario Circuit 1 can be driven 
 
 Improve offers the standard search, learned scoring, and adaptive window search. The standard search alternates between building new racing lines and improving saved ones. Learned scoring fits a correction to the search heuristic using variations of a saved run. Adaptive windows try different edits along the best saved run and replay a shortlist to the finish before keeping a gain.
 
+The driver list also includes Mr. Barcode, the faster MC1 barcode kart `0x24FE`, and an MC1 instant-finish route. Their starts replay controller inputs through the unmodified game and are cached for reuse on other maps. The first setup can take several minutes. These glitched runs can be driven and inspected, but the normal GPU search and judge do not model them. See [the reproduction and limits](BARCODE.md).
+
 To compare algorithms on the same saved run, use `python tools/measure_search.py --run <run.json> --ways mixture learn adaptive --beginnings 1 --seconds 300 --share 0.5 --out measured/from-run`. This uses five minutes of CUDA event time per search at the requested duty cycle and saves its results in a separate folder. Use `--judge measured/from-run` to check the resulting runs in BizHawk.
 
 ## What "verified" means

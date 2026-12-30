@@ -1,0 +1,14 @@
+{
+ "map": "mc1",
+ "driver": "instant",
+ "laps": 5,
+ "countdown": "eNpTUGAgAjAOJAAASAYAvg==",
+ "buttons": "eNpjZEQAAABaAA0=",
+ "crossings": [],
+ "source": "controller-only MC1 instant finish",
+ "parent": "",
+ "made": "2026-12-30 09:39:58",
+ "wait": 0,
+ "format": 1,
+ "id": "5860c63856654760"
+}

@@ -878,6 +878,46 @@ def test_a_first_run_stops_once_its_best_hope_is_too_slow():
     assert not behind(1000, -2000, 3000)
 
 
+def test_the_drive_total_belongs_to_one_project(data):
+    """Two Improve projects do not share a drive count. Each total is only the drives of that project."""
+    one, two = store.Project.make("mc1", "dkjr", 5, data), store.Project.make("rr", "mario", 5, data)
+    one.ask(want="run", share=1)
+    two.ask(want="run", share=1)
+    first = make(one)
+    first.tries = 1868797555
+    first.note()
+    second = make(two)
+    second.turn()
+    assert one.status()["tries"] == 1868797555 and two.status()["tries"] != one.status()["tries"]
+    assert make(one).tries == 1868797555 and make(two).tries == second.tries
+
+
+def test_drives_this_session_begin_at_the_total_and_a_card_restart_keeps_them(project):
+    """The total keeps every search. This session counts only drives since the latest start, including after the card is started again."""
+    class Counting(FakeBench):
+        def first(self, say, **how):
+            self.tries += 500
+            say("first run", dict(frame=100, lap=1, x=1, y=2))
+            return drive_of(3200, 1)
+
+        def improve(self, run, guests, say, start=0, seconds=1, **how):
+            self.tries += 800
+            say("stretch", dict(base=10, frames=208, leads=[0.0], end=run.exact, alive=1.0, lines=[]))
+            self.during = project.status()
+            return run.buttons, 0.0
+
+    first = make(project, Counting())
+    first.turn()
+    assert project.status()["tries"] == 500 and project.status()["session_tries"] == 0
+    kept = Director(project, Counting(), Talk(project, leave=lambda code: None, again=True), None, 1, fresh=False)
+    assert kept.tries == 500 and kept.talk.status["session_tries"] == 0
+    second = make(project, Counting())
+    assert second.tries == 500 and project.status()["session_tries"] == 500
+    second.turn()
+    status = project.status()
+    assert status["session_tries"] == 500 and status["tries"] == 1300 and second.bench.during["tries"] == 1300
+
+
 def test_drives_tried_moves_during_a_first_run_and_does_not_fall_after_a_stop(project):
     """The page's number follows drives as a first run makes them, and a stop keeps a count the page already showed."""
     class Counting(FakeBench):

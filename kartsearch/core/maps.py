@@ -1,6 +1,11 @@
 """The game's 20 maps and 8 drivers, and the buttons that lead to each of them from power-on."""
 from __future__ import annotations
 
+import base64
+import functools
+import json
+import zlib
+from pathlib import Path
 from typing import NamedTuple
 
 
@@ -52,7 +57,12 @@ DRIVERS = {
     "yoshi": Driver("Yoshi", "dr", 14, "quick"),
     "koopa": Driver("Koopa Troopa", "rrr", 10, "light"),
     "toad": Driver("Toad", "drrr", 12, "light"),
+    "barcode": Driver("Mr. Barcode", "", 0xA2, "glitch 24A2"),
+    "barcodex": Driver("Barcode 0x24FE (MC1 3\"88)", "", 0xFE, "glitch 24FE"),
+    "instant": Driver("Instant finish, Mario (tap L in the countdown)", "", 0x0, "glitch 0"),
 }
+GLITCHES = json.loads(Path(__file__).with_name("barcode.json").read_text(encoding="utf-8"))         # karts that are no drivers of the game; a damaged driver number makes the menu offer them: see glitch.py
+KARTS = GLITCHES["karts"]                                                                           # their number in DRIVERS is the low byte of the number that the game uses
 # Buttons as the game reads them: B Y Select Start Up Down Left Right A X L R, from bit 15 down to bit 4
 B, SELECT, START, UP, DOWN, LEFT, RIGHT, A, L, R = 0x8000, 0x2000, 0x1000, 0x800, 0x400, 0x200, 0x100, 0x80, 0x20, 0x10
 PRESS = dict(l=LEFT, r=RIGHT, d=DOWN, u=UP, b=B)
@@ -72,15 +82,31 @@ def pad(word: int) -> int:
     return word >> 15 & 1 | word >> 13 & 2 | word >> 7 & 4 | word >> 5 & 8 | word & 48 | word >> 1 & 64 | word << 1 & 128
 
 
+@functools.lru_cache(1)
+def glitch_opening() -> tuple[int, ...]:
+    """From power-on to the drivers of the time trial, with a damaged driver number: 55 minutes of play on both pads (pad 1 + 65536 * pad 2)."""
+    text = zlib.decompress(base64.b64decode(GLITCHES["buttons"])).decode()
+    return tuple(int(press) for line in text.splitlines() for press, frames in [line.split()] for _ in range(int(frames)))
+
+
+def glitch_presses(driver: str) -> list[int]:
+    """From there to the kart."""
+    return [int(press) for part in KARTS[driver]["buttons"].split() for press, frames in [part.split("*")] for _ in range(int(frames))]
+
+
 def way(map_: str, driver: str) -> list[int]:
     """What to press in every frame from power-on until a map is chosen. The countdown begins some hundred frames later."""
-    out = [press for press, frames in OPENING for _ in range(frames)]
+    glitch = driver in KARTS
+    out = list(glitch_opening()) if glitch else [press for press, frames in OPENING for _ in range(frames)]
+    if glitch:
+        out += glitch_presses(driver)
     for c in DRIVERS[driver].way:
         out += [PRESS[c], 0]
-    out += [B, 0, B] + [0] * 200 + [LEFT] + [0] * 60
+    out += ([B] + [0] * KARTS[driver]["wait"] + [B] if glitch else [B, 0, B]) + [0] * 200 + [LEFT] + [0] * 60
     for press in SPECIAL_CUP:
         out += [press, 0, 0]
     out += [0] * 60
     for c in MAPS[map_].way:
         out += [PRESS[c]] + [0] * 54
-    return out + [0] * 50 + [B, 0]
+    later = KARTS[driver].get("later", {}).get(map_, 0) if glitch else 0           # at some frames the game stands still when it loads this map
+    return out + [0] * (50 + later) + [B, 0]

@@ -23,7 +23,12 @@ __pycache__/
 *.rar
 *.mp4
 *.avi
+*.mov
+*.mkv
+*.webm
 *.wav
+*.mp3
+*.flac
 /attempts/
 /measured/
 /paired/
