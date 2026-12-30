@@ -203,7 +203,7 @@ class Searches:
                 gain_frames=_gain(baseline.get("best"), status.get("best")),
                 gain_verified_frames=_gain(baseline.get("best_verified"), status.get("best_verified")),
             )
-        out = dict(status, state=state, want=control["want"], share=control["share"], minutes=control["minutes"],
+        out = dict(status, state=state, want=control["want"], way=control.get("way") or "mixture", share=control["share"], minutes=control["minutes"],
                    startup=startup, remaining_seconds=remaining_seconds, can_resume=can_resume, improvement=improvement)
         if state in ("died", "error"):
             out["output"] = self.output(project)

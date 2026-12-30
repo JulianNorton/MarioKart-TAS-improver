@@ -20,6 +20,7 @@ PLAN = np.dtype([(n, "i4") for n in ("pads", "hold", "frame", "last")] + [(n, "f
 NEVER = 1e8
 HOPE = 60                               # frames: a first run stops when its best kart already hopes to finish later than the best run by this much
 ROOM = 9000                             # bytes of the card's memory for a kart that goes on, with all its children and the sorting (measured with 1.6 million)
+FIELD_CACHE = 5                         # 256 KiB per field; covers the usual and shortcut hop ranges
 
 
 def behind(frame: int, worth: float, bound: float, slack: float = HOPE) -> bool:
@@ -42,18 +43,26 @@ class Finder:
         self.track, self.world, self.xp, self.say, self.card = track, track.world, track.xp, say or (lambda *_: None), track.program("find.h")
         self.card.put("PADS", np.concatenate([PADS, np.zeros(32 - len(PADS), "u1")]))
         self.card.put("LEFT", worth.table(int(self.world["limit"]), self.xp, self.card.work).get())
-        self.reach, self.tries = None, 0
+        self.reach, self.tries, self.fields = None, 0, {}
 
     def look(self, reach: float) -> None:
         """How far it is to the line from everywhere, when a hop goes `reach` pixels."""
         if reach == self.reach:
             return
-        far = field.field(self.track.program("field.h"), reach)
-        round_ = field.lap(self.world, far)
-        if not round_:
-            raise ValueError("No way round this map is known")
-        self.far, self.lap, self.reach = far, round_[0], reach
-        self.card.put("FIELD", far.astype("f4"))
+        squares = int(reach // 4)
+        cached = self.fields.pop(squares, None)
+        if cached is None:
+            far = field.field(self.track.program("field.h"), reach)
+            round_ = field.lap(self.world, far)
+            if not round_:
+                raise ValueError("No way round this map is known")
+            cached = far, round_[0]
+        self.fields[squares] = cached
+        if len(self.fields) > FIELD_CACHE:
+            del self.fields[next(iter(self.fields))]
+        self.far, self.lap = cached
+        self.card.put("FIELD", self.far)
+        self.reach = reach
 
     def run(self, laps: int = 5, karts: int = 100_000, hold: int = 4, fear: float = 1, reach: float = 66, noise: float = 0, seed: int = 0, longest: int = 2500, enough: int = 60,
             stop=lambda: False, start: np.ndarray | None = None, frame: int = STAND, far: np.ndarray | None = None, bound: float | None = None) -> list[tuple[float, bytes]]:
@@ -61,9 +70,10 @@ class Finder:
         reach: pixels that it trusts a hop to go over a gap. noise: frames by which small cells are judged wrongly, at random: another seed gives another line. longest: frames that a lap may take.
         start: another kart to begin with, in frame `frame` of the race; the buttons that come out begin there. far: another field than the usual one (shortcuts.py).
         bound: finish of the best run so far, in frames. The search stops when every kart already hopes to finish later than this."""
-        self.look(reach)
-        lap = self.lap
-        if far is not None:
+        if far is None:
+            self.look(reach)
+            lap = self.lap
+        else:
             lap = field.lap(self.world, far)[0]
             self.card.put("FIELD", far.astype("f4"))
             self.reach = None                   # the next one needs its own field again
@@ -87,13 +97,12 @@ class Finder:
             with self.card.work("cells"):       # the best kart of every cell, and of those the best ones
                 which = xp.flatnonzero(value > -NEVER)
                 if len(which):
-                    which = which[xp.argsort(-value[which])]
                     k = key[which]
-                    o = xp.argsort(k)           # equal keys stay in the order of their value
-                    k = k[o]
-                    first = xp.ones(len(k), bool)
-                    first[1:] = k[1:] != k[:-1]
-                    which = which[o][first]
+                    order = xp.argsort(k)       # stable: tied scores keep the earlier child
+                    child = which[order].astype("i4")
+                    winners = xp.empty(len(child), "i4")
+                    self.card.enqueue("cell_winners", len(child), np.int32(len(child)), k[order], child, value, winners)
+                    which = winners[winners >= 0]
                     if len(which) > karts:
                         which = which[xp.argpartition(-value[which], karts)[:karts]]
                     who, what = (which // n_pads).astype("i4"), xp.asarray(PADS)[which % n_pads]

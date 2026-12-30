@@ -16,7 +16,7 @@ import queue
 import sys
 import time
 import traceback
-from math import ceil
+from math import ceil, log, sqrt
 from pathlib import Path
 
 import numpy as np
@@ -39,6 +39,9 @@ TROUBLES = 5                            # so many jobs in a row may fail before 
 SAME = 300                              # seconds between two judgements of runs that are only a part of a frame faster
 SPAN = 80                               # frames of one place on the best run: a place that gained nothing is left until the others have been tried
 WAYS = ("mixture", "climb", "best")     # what it does: all, only climbing, only polishing the best run. The last two are for measurements
+SEARCH_WAYS = (*WAYS, "learn", "adaptive")
+WINDOW_STRIDE = 128
+WINDOWS = ((208, 168, .65, .5, .08), (304, 240, .95, .8, .16), (448, 352, 1.4, 1.15, .25))
 
 
 class Lost(Exception):
@@ -66,6 +69,7 @@ class Director:
         self.tried_starts = {(i, bytes(s)) for i, s in known.get("starts", [])}       # (run, countdown) already polished, also after a stop
         self.barren = {(i, int(b)) for i, b in known.get("barren", [])}               # (run, place): a window there gained nothing
         self.widened = set(known.get("widened", []))                 # runs whose windows are used up, so a wider search was tried once
+        self.window_results = known.get("window_results", {})        # frame window: [attempts, total bounded frame gain]
         self.places = store.read(project.folder / "shortcuts.json")             # where a shortcut might be, and what came of it. None: nobody has looked yet
         self.launches = bench.launches()                # start timings, the best first. None: nobody has looked yet
         self.answers, self.judge, self.sure = queue.Queue(), judge, None           # sure: the fastest run that the judge has verified
@@ -145,7 +149,8 @@ class Director:
         store.write(self.project.folder / "search.json", dict(
             families=self.families, jobs=self.jobs, spent=self.spent, tries=self.tries, bad=sorted(self.bad), odd=self.odd,
             made_from_odd=sorted(self.made_from_odd), marks=self.marks, seen=sorted(self.seen),
-            starts=[[i, list(s)] for i, s in sorted(self.tried_starts)], barren=[[i, b] for i, b in sorted(self.barren)], widened=sorted(self.widened)))
+            starts=[[i, list(s)] for i, s in sorted(self.tried_starts)], barren=[[i, b] for i, b in sorted(self.barren)], widened=sorted(self.widened),
+            window_results=self.window_results))
         self.talk.tell(families=[{k: f[k] for k in ("id", "step", "exact", "how")} | dict(refused=bool(f.get("odd"))) for f in sorted(self.families, key=lambda f: f["exact"])[:30]], jobs=self.jobs, tries=self.tries, spent=self.spent)
 
     def number(self) -> int:
@@ -482,6 +487,30 @@ class Director:
         if got is None:
             self.barren.add((champion.id, int(start) // SPAN))
 
+    def adaptive_window(self) -> None:
+        """Explore overlapping windows and spend repeat visits where full-race replays saved time."""
+        run = self.fastest(counts=True)
+        if run is None:
+            self.first_run()
+            return
+        starts = range(STAND, max(STAND + 1, int(run.exact) - 40), WINDOW_STRIDE)
+        visits = 1 + sum(count for count, gain in self.window_results.values())
+
+        def priority(start):
+            count, gain = self.window_results.get(str(start), (0, 0))
+            return gain / count + sqrt(2 * log(visits) / count) if count else float("inf")
+
+        best = max(map(priority, starts))
+        start = int(self.rng.choice([start for start in starts if priority(start) == best]))
+        count, gain = self.window_results.get(str(start), (0, 0))
+        window, free, seconds, heat, big = WINDOWS[count % len(WINDOWS)]
+        family = self.family_of(run)
+        improved = self.polish(family, seconds, f"Adaptive windows: replay finalists from frame {start} to the finish", start=start,
+                               guests=self.guests(family), source=f"adaptive window from frame {start}", window=window, free=free, rest=False,
+                               heat=heat, big=big, near=180, finalists=32)
+        reward = min(1.0, (run.exact - improved.exact) / 3) if improved else 0
+        self.window_results[str(start)] = [count + 1, gain + reward]
+
     def launch(self) -> dict | None:
         """The start timing for a new line: mostly one of those that are not clearly worse than the best one, now and then the usual one."""
         good = [d for d in self.launches or [] if d["equal"]]
@@ -578,7 +607,8 @@ class Director:
         self.hear()
         self.look()
         self.quiet()
-        job, worked, tried = self.choose(), self.bench.worked, self.bench.tries
+        job = self.adaptive_window if self.way == "adaptive" else self.choose()
+        worked, tried = self.bench.worked, self.bench.tries
         self.jobs += 1
         try:
             job()
@@ -608,7 +638,7 @@ class Director:
         self.learn_seed = seed
         self.family_of(seed)
         self.project.log("learn", f"Learning from {seed.time} ({seed.exact:.3f} frames) by driving small changes and fitting which states had less time left. "
-                         "The game is the judge. The time to beat is 49\"66.")
+                         "The game is the judge.")
 
         def say(i, n):
             self.talk.tell(job=dict(what="learn", why=f"Driving perturbation {i + 1} of {n}", since=time.time()))
@@ -629,11 +659,8 @@ class Director:
         return seed
 
     def say_record(self, run: Run) -> None:
-        mark = '49"66'
-        if run.map == "mc1" and run.driver == "dkjr" and run.laps == 5 and run.frames < 2992:
-            self.project.log("learn", f"The tool's clock reads {run.time}, faster than {mark}. The game still has to confirm it.")
-        else:
-            self.project.log("learn", f"The tool's clock reads {run.time} ({run.exact:.3f} frames). That is not faster than {mark}.")
+        gain = times.gap(self.learn_seed.exact - run.exact)
+        self.project.log("learn", f"The tool's clock reads {run.time} ({run.exact:.3f} frames), {gain} faster than the training run. The game still has to confirm it.")
 
     def learn_turn(self) -> None:
         """One polish of the whole race with the learned value, looking a little further off the line."""
@@ -724,7 +751,7 @@ def search(project: store.Project, keeper: int, again: bool) -> int:
         talk.tell(job=dict(what="start", phase="compiling", why="Compiling programs for the graphics card", since=time.time()))
         bench = Bench(Starts(folder.parents[1] / "starts", for_search), files.rom(), project.info["map"], project.info["driver"], project.info["laps"], talk.share, time.time_ns() % 2 ** 31)
         way = project.control().get("way") or "mixture"
-        if way not in (*WAYS, "learn"):
+        if way not in SEARCH_WAYS:
             way = "mixture"
         director = Director(project, bench, talk, Judge(folder, Starts(folder.parents[1] / "starts", for_judge)), way=way)
     except Stopped as why:

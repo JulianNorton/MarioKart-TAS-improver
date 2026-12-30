@@ -76,23 +76,23 @@ Makes a project or opens it. Sent: `{"map": "rr", "driver": "dkjr", "laps": 5}`.
 
 ### POST /api/projects/<id>/search
 
-`want`: run, pause or stop; `share` and `minutes` are optional. `state`: stopped, starting, running, pausing, paused, stopping, error, died. Sent: `{"want": "run", "share": 0.5, "minutes": 8}`. Status 200.
+Set `want` to `run` for the standard search, `learn` for learned scoring, or `adaptive` for adaptive window search. Use `pause` or `stop` to control a running search. Starting a paused search resumes its current algorithm. The response includes `way` and `state`. `share` and `minutes` are optional. Sent: `{"want": "run", "share": 0.5, "minutes": 8}`. Status 200.
 
 ```
-{"state": "starting", "want": "run", "share": 0.5, "minutes": 8.0}
+{"state": "starting", "want": "run", "way": "mixture", "share": 0.5, "minutes": 8.0}
 ```
 
 ### GET /api/projects/<id>/lines
 
-`lines`: what is being tried; `best`: the best run; `at`: where a search for a first run is. Positions in pixels of map.png.
+`lines`: what is being tried; `best`: the best run; `at`: where a search for a first run is; `thwomps`: where they stand, and the laps in which the best run goes through the place, so that it would touch the Thwomp if it were down. Positions in pixels of map.png.
 
 ```
-{"state": "running", "lines": [[[88.25, 757.25], [89.75, 742.5], "..."], [[88.25, 757.25], [89.75, 742.5], "..."], "..."], "at": null, "best": [[70.0, 448.0], [70.0, 448.0], "..."], "best_run": "d799b816254c1e4b"}
+{"state": "running", "lines": [[[88.25, 757.25], [89.75, 742.5], "..."], [[88.25, 757.25], [89.75, 742.5], "..."], "..."], "at": null, "best": [[70.0, 448.0], [70.0, 448.0], "..."], "best_run": "d799b816254c1e4b", "thwomps": [{"at": [604, 60], "laps": [3]}, "..."]}
 ```
 
 ### GET /api/projects/<id>/picture.png
 
-The map with the best run and the lines being tried drawn into it.
+The map with the best run, the lines being tried and the Thwomps drawn into it (pink: in the way of the best run, else grey).
 
 ```
 <66665 bytes, a file>
@@ -100,7 +100,7 @@ The map with the best run and the lines being tried drawn into it.
 
 ### GET /api/projects/<id>/map.png
 
-The bare map, 1024 x 1024 pixels.
+The map with its Thwomps, without any run, 1024 x 1024 pixels.
 
 ```
 <12182 bytes, a file>

@@ -1492,10 +1492,35 @@ def test_the_learned_search_has_a_button(pretend):
     w.post("/api/projects", dict(map="mc1", driver="dkjr", laps=5))
     page = w.get("/projects/mc1-dkjr-5/improve")
     assert b"Start the search" in page and b"Test learned search" in page and b"49&quot;66" in page
+    assert b"Use when the route is uncertain." in page
+    assert b"Use after the finder produces a solid first run." in page
+    assert b"Use as a finishing pass after whole-race polishing." in page
     w.post("/api/projects/mc1-dkjr-5/search", dict(want="learn", minutes=1))
     control = w.tool.project_object("mc1-dkjr-5").control()
     assert control["want"] == "run" and control["way"] == "learn"
     w.post("/api/projects/mc1-dkjr-5/search", dict(want="stop"))
+    w.post("/api/projects/mc1-dkjr-5/search", dict(want="run", minutes=1))
+    assert w.tool.project_object("mc1-dkjr-5").control()["way"] == "mixture"
+    w.post("/api/projects/mc1-dkjr-5/search", dict(want="stop"))
+
+
+def test_the_adaptive_search_has_a_button_and_resumes_in_the_same_mode(pretend):
+    w = pretend
+    set_up(w)
+    w.post("/api/projects", dict(map="mc1", driver="dkjr", laps=5))
+    assert b"Start adaptive window search" in w.get("/projects/mc1-dkjr-5/improve")
+    w.post("/api/projects/mc1-dkjr-5/search", dict(want="adaptive", minutes=1))
+    project = w.tool.project_object("mc1-dkjr-5")
+    assert project.control()["want"] == "run" and project.control()["way"] == "adaptive"
+    w.post("/api/projects/mc1-dkjr-5/search", dict(want="pause"))
+    w.post("/api/projects/mc1-dkjr-5/search", dict(want="run", minutes=1))
+    assert project.control()["way"] == "adaptive"
+    w.post("/api/projects/mc1-dkjr-5/search", dict(want="stop"))
+    w.until("mc1-dkjr-5", "stopped")
+    store.write(project.folder / "search.json", dict(jobs=1))
+    page = w.get("/projects/mc1-dkjr-5/improve")
+    assert b"Resume adaptive search" in page and b"Start standard search" in page
+    assert b"Use as a finishing pass after whole-race polishing." in page
     w.post("/api/projects/mc1-dkjr-5/search", dict(want="run", minutes=1))
     assert w.tool.project_object("mc1-dkjr-5").control()["way"] == "mixture"
     w.post("/api/projects/mc1-dkjr-5/search", dict(want="stop"))

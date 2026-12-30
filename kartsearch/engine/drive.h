@@ -11,6 +11,23 @@ KERNEL rows(int count, const Kart* start, const u8* pads, int frames, Kart* out)
     for (int f = 0; f < frames; f++) { step(W, k, pads[(size_t)id * frames + f]); out[(size_t)id * (frames + 1) + f + 1] = k; }
 }
 
+// Replay continuations from one checkpoint and return the crossing without a frame-by-frame trace.
+KERNEL finishes(int count, const Kart* start, const u8* pads, int frames, int need, double* out) {
+    THREAD; Kart k = *start;
+    const u8* buttons = pads + (size_t)id * frames;
+    const int line = W.line << 16;
+    for (int f = 0; f < frames; f++) {
+        const int y = k.y;
+        step(W, k, buttons[f]);
+        if (k.dead) break;
+        if (k.lap >= need) {
+            out[id] = f + (double)(y - line) / (y - k.y);
+            return;
+        }
+    }
+    out[id] = -1;
+}
+
 FN int next_number(int r) {      // the game's next random number
     const int low = r & 255, s = (low ^ r >> 8) | low << 8, b = (low << 1) ^ s; int out = b >> 1 ^ 0xFF80;
     if (b & 1) out ^= 0x8180; else if (out == 0xAA55) out = 0;

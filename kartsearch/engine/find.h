@@ -49,6 +49,22 @@ KERNEL grow(int count, const Plan* plan, const Kart* from, float* value, u64* ke
     value[id] = worth(k, p); if (value[id] == -NEVER) return;
     key[id] = cell(k); u64 h = (key[id] ^ (u64)(unsigned)(p.seed + p.frame) * 0x9E3779B97F4A7C15ull) * 0xBF58476D1CE4E5B9ull; value[id] += p.noise * ((h >> 40) * (1 / 16777216.f) - .5f);
 }
+
+// A stable sort by cell puts each cell in one run of adjacent children. Only the first thread of that run scans its scores.
+KERNEL cell_winners(int count, const u64* key, const int* child, const float* value, int* winners) {
+    THREAD;
+    const u64 cell = key[id];
+    if (id && key[id - 1] == cell) { winners[id] = -1; return; }
+    int winner = child[id];
+    float best = value[winner];
+    for (unsigned i = id + 1; i < (unsigned)count && key[i] == cell; i++) {
+        const int candidate = child[i];
+        const float score = value[candidate];
+        if (score > best) { best = score; winner = candidate; }
+    }
+    winners[id] = winner;
+}
+
 KERNEL keep(int count, int hold, const Kart* from, const int* who, const u8* what, Kart* to) {
     THREAD; Kart k = from[who[id]]; for (int j = 0; j < hold; j++) step(W, k, what[id]); to[id] = k;
 }

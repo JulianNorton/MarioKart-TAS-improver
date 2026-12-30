@@ -4,6 +4,7 @@
     python tools/measure_search.py --fork 300 --beginnings 5 --out paired/  # compares the ways: each beginning is made once, and every way goes on from a copy of it
     python tools/measure_search.py --show measured/                         # only the tables of what was measured before
     python tools/measure_search.py --judge measured/                        # lets the real game drive the best run of every beginning, then the tables
+    python tools/measure_search.py --run path/to/run.json --ways mixture learn --seconds 300 --out measured/from-run
 
 Each beginning is a program of its own. It writes <map>-<way>-<beginning>.jsonl: one line for every run that it found, with the seconds of the card, the seconds on the clock and the
 tries so far, and the best run until then. Only the start of the race (countdown, memory at GO) is copied from the user's data: it says nothing about how to drive.
@@ -18,7 +19,9 @@ import shutil
 import subprocess
 import sys
 import time
-from math import ceil
+from collections import defaultdict
+from contextlib import contextmanager
+from math import ceil, isfinite
 from pathlib import Path
 from statistics import median
 
@@ -32,6 +35,97 @@ def version() -> str:
     for p in sorted([*(TOOL / "kartsearch/search").glob("*.py"), *(TOOL / "kartsearch/engine").glob("*.*"), *(TOOL / "kartsearch/platform/nvidia").glob("*.py")]):
         h.update(p.name.encode() + p.read_bytes().replace(b"\r\n", b"\n"))
     return h.hexdigest()[:8]
+
+
+def from_run(path: Path, way: str, seed: int, seconds: float, share: float, out: Path) -> dict:
+    """Start from one saved run and budget by CUDA event time in Card.work."""
+    from kartsearch.core import files, runs, store
+    from kartsearch.core.starts import Starts
+    from kartsearch.platform import card
+    from kartsearch.search.bench import Bench
+    from kartsearch.search.director import Director
+    from kartsearch.search.talk import Stopped, Talk
+
+    run = runs.load(path)
+    name = f"{run.map}-{way}-{seed}"
+    data = out / "data" / name
+    data.mkdir(parents=True, exist_ok=False)
+    home = store.folder()
+    for start in (home / "starts").glob(f"*/{run.map}-{run.driver}*"):
+        shutil.copytree(start, data / start.relative_to(home))
+    shutil.copyfile(home / "settings.json", data / "settings.json")
+    project = store.Project.make(run.map, run.driver, run.laps, data)
+    project.add(run)
+    project.ask(want="run", share=share)
+    talk = Talk(project, leave=lambda code: None)
+    emulator = files.emulator(data)
+    backend = card()
+    gpu = backend.facts()
+    elapsed = 0.0
+    timings = defaultdict(float)
+
+    def asked() -> float:
+        if elapsed >= seconds:
+            raise Stopped("The GPU budget is used up")
+        return share
+
+    original_work = backend.Card.work
+    begin, end = backend.Card.xp.cuda.Event(), backend.Card.xp.cuda.Event()
+
+    @contextmanager
+    def timed(program, name="arrays"):
+        nonlocal elapsed
+        with original_work(program, name):
+            begin.record()
+            try:
+                yield
+            finally:
+                end.record()
+                end.synchronize()
+                duration = backend.Card.xp.cuda.get_elapsed_time(begin, end) / 1000
+                timings[name] += duration
+                elapsed += duration
+
+    try:
+        with (out / f"{name}.jsonl").open("x", encoding="utf-8") as curve:
+            def write(**record):
+                curve.write(json.dumps(record) + "\n")
+                curve.flush()
+
+            write(map=run.map, driver=run.driver, laps=run.laps, way=way, beginning=seed, budget=seconds,
+                  share=share, version=version(), card=gpu["name"], seed_run=run.id, timing="CUDA events in Card.work")
+            bench = Bench(Starts(data / "starts", emulator), files.rom(), run.map, run.driver, run.laps, asked, seed)
+            _, crossings = bench.drive(run.countdown, run.wait, run.buttons)
+            if len(crossings) < run.laps or abs(crossings[run.laps - 1] - run.exact) >= 1:
+                raise ValueError(f"Seed {run.id} did not replay within one frame: {crossings}")
+            talk.share = asked
+            director = Director(project, bench, talk, seed=seed, way=way)
+            # The interactive learned search can import a sample on MC1. Every benchmark starts with the supplied run.
+            director.seed_run = lambda: run
+            found = director.found
+            began = time.perf_counter()
+            write(card=0, clock=0, tries=0, best=run.exact, frames=run.frames, run=run.id)
+
+            def noted(*args, **kwargs):
+                candidate = found(*args, **kwargs)
+                if candidate:
+                    write(card=elapsed, clock=time.perf_counter() - began, tries=bench.tries,
+                          exact=candidate.exact, best=director.champion.exact, run=candidate.id, source=candidate.source)
+                return candidate
+
+            director.found = noted
+            backend.Card.work = timed
+            director.run()
+            best = director.champion
+            result = dict(card=elapsed, clock=time.perf_counter() - began, tries=bench.tries, best=best.exact,
+                          frames=best.frames, time=best.time, run=best.id, end=elapsed >= seconds, jobs=director.jobs,
+                          timing=dict(timings), status=talk.status.get("why"))
+            write(**result)
+            return result
+    finally:
+        backend.Card.work = original_work
+        emulator.stop()
+        emulator.clean()
 
 
 def one(map_: str, driver: str, laps: int, way: str, seed: int, seconds: float, share: float, out: Path, fork: bool = False) -> None:
@@ -192,7 +286,9 @@ def show(folder: Path, by: str = "card") -> str:
             last = [lines[-1] for _, lines in runs]
             words = [said(f) for f, _ in runs]
             out.append(f"{'':10}the best run of each beginning, by the real game: " + ", ".join(f"{words.count(w)} {w}" for w in dict.fromkeys(words)))
-            out.append(f"{'':10}{len(runs)} beginnings, the opening is free from frame {', '.join(sorted({str(f.get('opening')) for f, _ in runs}))} on, version {', '.join(sorted({f['version'] for f, _ in runs}))}, on the clock {median(l['clock'] for l in last):.0f} s, tries {median(l['tries'] for l in last) / 1e9:.1f} billion")
+            seeds = sorted({f["seed_run"] for f, _ in runs if f.get("seed_run")})
+            opening = f"saved run {', '.join(seeds)}" if seeds else f"the opening is free from frame {', '.join(sorted({str(f.get('opening')) for f, _ in runs}))} on"
+            out.append(f"{'':10}{len(runs)} beginnings, {opening}, version {', '.join(sorted({f['version'] for f, _ in runs}))}, on the clock {median(l['clock'] for l in last):.0f} s, tries {median(l['tries'] for l in last) / 1e9:.1f} billion")
     return "\n".join(out)
 
 
@@ -212,6 +308,7 @@ def main() -> None:
     p.add_argument("--out", type=Path, default=Path("measured"))
     p.add_argument("--show", type=Path)
     p.add_argument("--judge", type=Path)
+    p.add_argument("--run", type=Path, help="start each search from this saved run and measure CUDA event time")
     p.add_argument("--one", nargs=3, help=argparse.SUPPRESS)
     a = p.parse_args()
     known = {k: int(v) for k, v in (x.split("=") for x in a.known)}
@@ -222,6 +319,18 @@ def main() -> None:
         return print(pairs(a.show, known) or show(a.show))
     out = a.out.resolve()
     out.mkdir(parents=True, exist_ok=True)
+    if a.run:
+        from kartsearch.search.director import SEARCH_WAYS
+
+        if a.fork or not isfinite(a.seconds) or a.seconds <= 0 or not 0 < a.share <= 1 or a.beginnings < 1 or any(w not in SEARCH_WAYS for w in a.ways):
+            p.error("--run needs valid ways, a positive budget and beginning count, a share from 0 to 1, and no --fork")
+        for beginning in range(a.first, a.first + a.beginnings):
+            for way in a.ways:
+                result = from_run(a.run, way, beginning, a.seconds, a.share, out)
+                print(way, beginning, json.dumps(result), flush=True)
+                if not result["end"]:
+                    raise SystemExit(1)
+        return
     if a.one:
         return one(a.one[0], a.driver, a.laps, a.one[1], int(a.one[2]), a.fork or a.seconds, a.share, out, a.fork > 0 and a.one[1] != "common")
     for beginning in range(a.first, a.first + a.beginnings):    # all ways in turn, so that a measurement that is cut short is still a fair one

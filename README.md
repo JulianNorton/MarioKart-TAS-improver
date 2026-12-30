@@ -39,6 +39,10 @@ From nothing, on a GeForce RTX 4080 SUPER with the whole card, five attempts eac
 
 The sample race in this folder (49"66) shows that Mario Circuit 1 can be driven faster. A slower card needs longer.
 
+Improve offers the standard search, learned scoring, and adaptive window search. The standard search alternates between building new racing lines and improving saved ones. Learned scoring fits a correction to the search heuristic using variations of a saved run. Adaptive windows try different edits along the best saved run and replay a shortlist to the finish before keeping a gain.
+
+To compare algorithms on the same saved run, use `python tools/measure_search.py --run <run.json> --ways mixture learn adaptive --beginnings 1 --seconds 300 --share 0.5 --out measured/from-run`. This uses five minutes of CUDA event time per search at the requested duty cycle and saves its results in a separate folder. Use `--judge measured/from-run` to check the resulting runs in BizHawk.
+
 ## What "verified" means
 
 The unmodified game, in BizHawk 2.11.1 with its Snes9x core, drove the run twice, once from the countdown and once from power-on. Every frame of both was equal, the game itself shows the map, the driver and the time, and no memory changed that an honest race leaves alone. Only the buttons of a run are taken from a file; whatever else a file claims is ignored. A verdict holds for one run, one ROM, one emulator and one version of the judge: when one of these changes, the run shows as not judged and can be judged again.

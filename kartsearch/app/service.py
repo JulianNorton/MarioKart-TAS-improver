@@ -24,6 +24,7 @@ from pathlib import Path
 import numpy as np
 
 from kartsearch.app.compare import compare, pieces
+from kartsearch.app import thwomps
 from kartsearch.app.queue import Queue
 from kartsearch.app.jobs import Jobs, Problem, Searches
 from kartsearch.core import files, maps, movie, picture, runs, store, times
@@ -1057,6 +1058,11 @@ class Tool:
             return False
         raise Problem("choice", "overlay is with or without")
 
+    def video_kind(self, id_: str, run_id: str) -> str | None:
+        """with, or without, when this run has a saved video. with wins if both exist."""
+        got = self.videos(id_, run_id)
+        return "with" if got["with"] else "without" if got["without"] else None
+
     def videos(self, id_: str, run_id: str) -> dict:
         """Where the videos of a run lie; None where there is none."""
         p, run, _ = self._find(id_, run_id)
@@ -1126,10 +1132,10 @@ class Tool:
     # ---- the search
     def search(self, id_: str, want: str, share=None, minutes=None) -> dict:
         p = self.project_object(id_)
-        if want not in ("run", "pause", "stop", "learn"):
-            raise Problem("choice", "want is run, pause or stop")
-        learn = want == "learn"
-        if learn:
+        if want not in ("run", "pause", "stop", "learn", "adaptive"):
+            raise Problem("choice", "Choose run, learn, adaptive, pause or stop")
+        way = want if want in ("learn", "adaptive") else "mixture"
+        if want in ("learn", "adaptive"):
             want = "run"
         ask = dict(want=want)
         if share not in (None, ""):
@@ -1146,11 +1152,14 @@ class Tool:
                     raise ValueError
             except (TypeError, ValueError):
                 raise Problem("choice", "The time limit is a number of minutes, or empty for none") from None
-            ask = dict(dict(share=p.control()["share"]), **ask, minutes=minutes or None, until=None, way="learn" if learn else "mixture")
+            ask = dict(dict(share=p.control()["share"]), **ask, minutes=minutes or None, until=None, way=way)
             with self._gpu_lock:                                        # one at a time: a second request must not take the search that the first one starts for the one that ends
-                if self.searches.state(p)["state"] == "stopping":       # first let it end, then start anew
+                current = self.searches.state(p)
+                if current["state"] == "stopping":       # first let it end, then start anew
                     self.searches.wait_for_end(p.id)
                 self._require_card_free(allow_project=p.id)
+                if current["state"] in ("starting", "running", "pausing", "paused"):
+                    ask["way"] = current["way"]
                 p.ask(**ask)
                 self.searches.start(p)
         else:
@@ -1184,7 +1193,21 @@ class Tool:
         if best:
             way = p.path(best.id)
         at = (state.get("job") or {}).get("at") if state["state"] in ("running", "pausing", "paused") else None
-        return dict(state=state["state"], lines=tried, at=at, best=(way[:, :2] / 4).tolist() if way is not None else [], best_run=best.id if best else None)
+        places = self._thwomps(p)
+        laps = [thwomps.laps_through(place, way[:, :2] / 4, best.crossings) if way is not None else [] for place in places]
+        return dict(state=state["state"], lines=tried, at=at, best=(way[:, :2] / 4).tolist() if way is not None else [], best_run=best.id if best else None,
+                    thwomps=[dict(at=list(place), laps=n) for place, n in zip(places, laps)])
+
+    def _thwomps(self, p: store.Project) -> list[tuple[int, int]]:
+        """Where the Thwomps of the project's map stand. They are read from the user's ROM."""
+        key = ("thwomps", p.info["map"])
+        if key not in self._cache:
+            try:
+                got = thwomps.places(Path(self.emulator().rom).read_bytes(), p.info["map"])
+            except (Problem, OSError, IndexError):          # no ROM is chosen yet
+                return []
+            self._cache[key] = got
+        return self._cache[key]
 
     def _map_file(self, p: store.Project) -> Path:
         try:
@@ -1201,10 +1224,17 @@ class Tool:
             return False
 
     def map_png(self, id_: str) -> bytes:
-        return self._map_file(self.project_object(id_)).read_bytes()
+        """The map with its Thwomps, without any run."""
+        p = self.project_object(id_)
+        data, places = self._map_file(p).read_bytes(), self._thwomps(p)
+        if not places:
+            return data
+        pixels = picture.read_png(data)
+        picture.thwomps(pixels, places, [picture.CLEAR] * len(places))
+        return picture.png(pixels, 1)
 
     def picture_png(self, id_: str) -> bytes:
-        """The map with the best run (white) and the lines being tried now (yellow) drawn into it."""
+        """The map with the best run (white), the lines being tried now (yellow) and the Thwomps drawn into it: pink where the best run goes through from lap 2 on, else grey."""
         p = self.project_object(id_)
         file = self._map_file(p)
         key = ("map", str(file), file.stat().st_mtime_ns)
@@ -1216,6 +1246,7 @@ class Tool:
             picture.line(pixels, got["best"], (255, 255, 255), 3)
         for line in got["lines"]:
             picture.line(pixels, line, (255, 230, 0), 2)
+        picture.thwomps(pixels, [t["at"] for t in got["thwomps"]], [picture.IN_THE_WAY if t["laps"] else picture.CLEAR for t in got["thwomps"]])
         if got["at"]:
             x, y = got["at"]
             picture.line(pixels, [(x - 9, y), (x + 9, y)], (255, 0, 0), 5)

@@ -168,6 +168,14 @@ def test_a_new_video_while_a_player_has_the_old_one_open(made):
     assert last == first and len(list(Path(first).parent.iterdir())) == 1
 
 
+def test_a_saved_video_can_be_played_in_the_browser(made):
+    made.done(made.post(made.address, {}, status=202))
+    page = made.get(made.page)
+    assert b"Play in browser" in page and b'data-play-video="video-with"' in page and b'id="video-with"' in page
+    results = made.get("/projects/mc1-mario-5/results")
+    assert b"Play in browser" in results and b"?play=with#video-with" in results
+
+
 def test_a_player_can_jump_in_the_video(made):
     made.done(made.post(made.address, {}, status=202))
     whole = made.get(made.address + ".mp4")

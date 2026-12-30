@@ -676,20 +676,33 @@ def improve(ctx, id_: str) -> str:
     gpu_busy = running is not None and running.kind in GPU_JOBS
     share = s["share"]
     can_begin = state in ("stopped", "paused", "error", "died") and not q["search_refusal"]
-    resume = state == "paused" or s.get("can_resume")
-    start_button = "Resume search" if resume else "Start the search"
+    paused = state == "paused"
+    resume = paused or s.get("can_resume")
+    resume_way = s.get("way") if resume else None
+    primary = {"learn": ("Resume learned search", "learn"), "adaptive": ("Resume adaptive search", "adaptive")}
+    start_button, start_want = primary.get(resume_way, ("Resume search" if resume else "Start the search", "run"))
+    disabled = not setup_info["ready"] or gpu_busy
     can_stop = state in ("starting", "running", "pausing", "paused")
+    summaries = {
+        "run": ("Algo 1 · Standard", "Use when the route is uncertain. Explores new racing lines and shortcuts while polishing saved runs."),
+        "learn": ("Algo 2 · Learned", "Use after the finder produces a solid first run. Learns from variations of the seed and polishes the whole race."),
+        "adaptive": ("Algo 3 · Adaptive windows", "Use as a finishing pass after whole-race polishing. Revisits promising sections and replays the strongest candidates to the finish."),
+    }
+
+    def search_option(label: str, want: str) -> Html:
+        title, summary = summaries[want]
+        seed_note = (p('This project uses the bundled 49"66 run for training when available.')
+                     if want == "learn" and (q["map"], q["driver"], q["laps"]) == ("mc1", "dkjr", 5) else None)
+        return form(ctx, action, label, p(tag("strong", f"{title}. "), summary), seed_note, *limits(share, s.get("minutes") or ""),
+                    want=want, back=back, disabled=disabled)
+
     controls = live("search-controls", card("Search controls",
                     p("Saved search progress is available.") if s.get("can_resume") else None,
                     job_link(ctx, running) if can_begin and gpu_busy else None,
-                    form(ctx, action, start_button, *limits(share, s.get("minutes") or ""), want="run", back=back,
-                         disabled=not setup_info["ready"] or gpu_busy) if can_begin else None,
-                    form(ctx, action, "Test learned search", *limits(share, s.get("minutes") or ""), want="learn", back=back,
-                         disabled=not setup_info["ready"] or gpu_busy) if can_begin else None,
-                    (p('Learns from perturbed drives of the 49"66 Donkey Kong Jr. five-lap Mario Circuit 1 record, then polishes with that value. The game still judges the time.')
-                     if q["map"] == "mc1" and q["driver"] == "dkjr" and q["laps"] == 5 else
-                     p('Learns from the best run in this project, then polishes with that value. The 49"66 test is Mario Circuit 1, Donkey Kong Jr., 5 laps.'))
-                    if can_begin else None,
+                    search_option(start_button, start_want) if can_begin else None,
+                    search_option("Start standard search", "run") if can_begin and not paused and start_want != "run" else None,
+                    search_option("Test learned search", "learn") if can_begin and not paused and start_want != "learn" else None,
+                    search_option("Start adaptive window search", "adaptive") if can_begin and not paused and start_want != "adaptive" else None,
                     p(a("/setup", "Complete setup to enable search.")) if can_begin and not setup_info["ready"] else None,
                     actions(form(ctx, action, "Pause search", want="pause", back=back, variant="outline") if state in ("starting", "running") else None,
                             form(ctx, action, "Stop search", want="stop", back=back, variant="destructive")) if can_stop else None)
@@ -703,8 +716,13 @@ def improve(ctx, id_: str) -> str:
         laps = lap_changes(ctx, id_, bests[0] if bests else None, bests[-1] if bests else None, session=False)
     if ctx.tool.has_map(id_):
         picture = f"/api/projects/{id_}/picture.png"
-        map_view = join(tag("ul", *(tag("li", tag("span", class_=color, aria_hidden="true"), caption) for color, caption in
-                                  (("line-best", "Best run (white)"), ("line-tries", "Trials (yellow)"), ("line-first", "First-run search (red cross)"))),
+        thwomps = ctx.tool.lines(id_)["thwomps"]
+        touched = [f"lap {n}" for n in sorted({n for t in thwomps for n in t["laps"]})]
+        keys = [("line-best", "Best run (white)"), ("line-tries", "Trials (yellow)"), ("line-first", "First-run search (red cross)")]
+        if thwomps:
+            keys += [("thwomp", "Thwomp beside the best run (grey)"),
+                     ("thwomp-hit", "Thwomp in its way when it is down (pink)" + (f": {', '.join(touched)}" if touched else ": none"))]
+        map_view = join(tag("ul", *(tag("li", tag("span", class_=color, aria_hidden="true"), caption) for color, caption in keys),
                             class_="legend"),
                         tag("div", void("img", src=picture, width=1024, height=1024, alt=f"{q['map_name']} with racing lines", data_live_image="true"),
                             class_="map-picture"),
@@ -743,7 +761,9 @@ def results(ctx, id_: str) -> str:
                      lap_times(r) or "—", plain(r["source"]), verdict_badge(r),
                      actions(form(ctx, url + "/check", "Judge", back=back, variant="outline", disabled=emulator_unavailable),
                              form(ctx, url + "/watch", "Watch", back=back, variant="outline", disabled=emulator_unavailable)),
-                     actions(a(url + "/file", "Inputs"), a(url + "/movie", "Movie"), a(f"/projects/{id_}/runs/{r['id']}#video", "Video"))])
+                     actions(a(url + "/file", "Inputs"), a(url + "/movie", "Movie"),
+                             a(f"/projects/{id_}/runs/{r['id']}?play={saved}#video-{saved}", "Play in browser") if (saved := ctx.tool.video_kind(id_, r["id"])) else None,
+                             a(f"/projects/{id_}/runs/{r['id']}#video", "Video"))])
     waiting = ctx.tool.unjudged(id_)
     return page("Results", head(ctx, q, featured=True), job_link(ctx),
                 alert(p(a("/setup", "Connect the ROM and BizHawk"), " to watch or judge a run.")) if rows and not can_judge else None,
@@ -790,9 +810,11 @@ def run(ctx, id_: str, run_id: str) -> str:
                            [("with", "With controller and lap times"), ("without", "Without, only the game")]), back=back, disabled=emulator_unavailable),
                       *(part for kind, words in (("with", "With overlay"), ("without", "Without overlay")) if videos[kind] for part in (
                           tag("h3", words),
-                          tag("video", src=f"{url}/video.mp4?overlay={kind}", controls="controls", preload="metadata", style="width:100%;max-width:60rem;height:auto"),
-                          p("Saved as ", tag("code", videos[kind]["file"]), f" ({videos[kind]['bytes'] / 1e6:.0f} MB)"),
-                          form(ctx, url + "/video/show", "Show in folder", back=back, variant="outline", overlay=kind))), id_="video"),
+                          tag("video", id_=f"video-{kind}", src=f"{url}/video.mp4?overlay={kind}", controls="controls", preload="metadata", playsinline="playsinline",
+                              style="width:100%;max-width:60rem;height:auto"),
+                          actions(button("Play in browser", type_="button", data_play_video=f"video-{kind}"),
+                                  form(ctx, url + "/video/show", "Show in folder", back=back, variant="outline", overlay=kind)),
+                          p("Saved as ", tag("code", videos[kind]["file"]), f" ({videos[kind]['bytes'] / 1e6:.0f} MB)"))), id_="video"),
                 card("Exports", actions(button("Download inputs (.json)", href=url + "/file", variant="outline"),
                                         button("Download movie (.bk2)", href=url + "/movie", variant="outline")),
                       p("The inputs file contains only button presses and can be shared.")), ctx=ctx, step="/results")

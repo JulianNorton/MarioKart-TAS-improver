@@ -93,7 +93,7 @@ class Polisher:
         return end, k[:int(end) + 2]
 
     def improve(self, drives, guests=(), start: int = STAND, window: int = 208, free: int = 168, seconds: float = 4, last: float | None = 8, until: int | None = None, more=(), heat: float = .6, pull: float = .3, big: float = .05, near: float = 120,
-                stop=lambda: False, begin: np.ndarray | None = None) -> list[tuple]:
+                stop=lambda: False, begin: np.ndarray | None = None, finalists: int = 1) -> list[tuple]:
         """Improves each drive for itself, from frame `start` on. guests: other finished drives, of which it may take pieces, as (buttons, rows of Track.drive).
 
         window: frames of a stretch, at whose end the lead is read; the first `free` of them may change. seconds: of the card, for a stretch.
@@ -103,9 +103,12 @@ class Polisher:
         heat: frames that a change may cost at first. pull: how far behind another one of its island a chain may be before it probably becomes a copy of it.
         big: share of bigger changes. near: pixels off the given drive that still count. A search for a new line uses more than the usual 120; a long polish keeps 120.
         begin: the kart in frame STAND after another countdown, or one for each drive. The given drives are only the yardstick then, and what comes out begins with this kart.
+        finalists: for one window on one run, replay this many distinct promising suffixes to the finish before picking one.
         Gives (the best buttons, their lead over the given drive in frames) of each; the lead is NONE for a drive that did not work out."""
         self.near = near
         xp, rng, crng, call, D, known = self.xp, self.rng, self.crng, self.card.call, len(drives), [self.read(p) for p in drives]
+        if finalists > 1 and (D != 1 or last is not None or begin is not None):
+            raise ValueError("Finalist replay requires a single window and a shared starting state")
         room = int(card().free() * .6) // ((window + self.move + 160) // B * (2 * MARK.itemsize + 48))           # chains for which the card has memory now
         per = max(min(self.chains, room) // 256 * 256 // D, 8)                  # chains of an island
         N, isle, pos = per * D, np.arange(per * D) // per, np.arange(per * D) % per
@@ -186,9 +189,9 @@ class Polisher:
             rows_c, shift_c, isles_c, starts_c = xp.asarray(np.concatenate([rows, others])), xp.asarray(shift), xp.asarray(isles.view("u1")), xp.asarray(starts.view("u1").reshape(-1, MARK.itemsize))
             of_heads = lambda name: dev[:, at_of[name]:at_of[name] + 4].copy().view("f4").ravel()
 
-            def run(name, *more, iters=0):
+            def run(name, *more, iters=0, threads=N):
                 rules["iters"] = iters
-                return call(name, N, xp.asarray(np.frombuffer(rules.tobytes(), "u1")), isles_c, dev, M, P, TP, Y, self.table, rows_c, G, shift_c, *more, group=128)
+                return call(name, threads, xp.asarray(np.frombuffer(rules.tobytes(), "u1")), isles_c, dev, M, P, TP, Y, self.table, rows_c, G, shift_c, *more, group=128)
 
             def resample(force, all_=True):             # a chain far behind another one of its island becomes a copy of it
                 lead = of_heads("lead")
@@ -272,25 +275,47 @@ class Polisher:
                 return p
 
             if final or last is None or stop() or (until and base + window >= until):
+                if finalists > 1:
+                    candidates = np.flatnonzero(top > LIVES)
+                    if not len(candidates):
+                        return [(given[0].tobytes(), NONE)]
+                    ranked = candidates[np.argsort(-top[candidates], kind="stable")[:8 * finalists]]
+                    pads = pads_of(ranked)
+                    # Take one copy of each whole continuation. Equal proxy scores keep chain order.
+                    suffixes = np.ascontiguousarray(pads[:, base:])
+                    keys = suffixes.view(np.dtype((np.void, suffixes.shape[1]))).ravel()
+                    first = np.sort(np.unique(keys, return_index=True)[1])[:finalists]
+                    ends_exact = base + self.track.finish_suffixes(karts[0][base], suffixes[first], self.laps)
+                    winner = int(ends_exact.argmin())
+                    lead = ends[0] - ends_exact[winner]
+                    report(ranked[first[winner:winner + 1]])
+                    return [(pads[first[winner]].tobytes(), float(lead))] if lead > 0 else [(given[0].tobytes(), NONE)]
                 c = top.reshape(D, per).argmax(1) + np.arange(D) * per
                 report(c)
                 p = pads_of(c)
                 return [(p[d].tobytes(), NONE if d in lost or bests[d] < LIVES else float(bests[d])) for d in range(D)]
             # the best drives of each island go on, but only one of those that are all but the same when the next stretch begins
-            where, fine = xp.zeros((N, MARK.itemsize), "u1"), xp.zeros(N, "u1")
-            run("advance", starts_c, np.int32(self.move), where, fine)
-            k = where.get().view(MARK).ravel()
-            ok = np.flatnonzero((fine.get() > 0) & (top >= bests[isle] - self.like))
-            ok = ok[np.argsort(-top[ok], kind="stable")]
-            key = np.stack([isle, k["x"] >> 14, k["y"] >> 14, (k["v"] >> 16) // 4, k["way"] >> 8, k["state"], k["charge"] // 4, k["timer"] // 2], 1).astype("i4")[ok]
-            ok = ok[np.sort(np.unique(np.ascontiguousarray(key).view("V32").ravel(), return_index=True)[1])] if len(ok) else ok
-            chosen = [ok[isle[ok] == d][:self.keep] for d in range(D)]
+            contenders = np.flatnonzero((top > LIVES) & (top >= bests[isle] - self.like)).astype("i4")
+            if not len(contenders):
+                return [(given[d].tobytes(), NONE) for d in range(D)]
+            where = xp.empty((len(contenders), MARK.itemsize), "u1")
+            fine = xp.empty(len(contenders), "u1")
+            run("advance", starts_c, np.int32(self.move), xp.asarray(contenders), np.int32(len(contenders)), where, fine, threads=len(contenders))
+            marks = where.get().view(MARK).ravel()
+            ok = np.flatnonzero(fine.get())
+            ok = ok[np.argsort(-top[contenders[ok]], kind="stable")]
+            k = marks[ok]
+            key = np.stack([isle[contenders[ok]], k["x"] >> 14, k["y"] >> 14, (k["v"] >> 16) // 4, k["way"] >> 8, k["state"], k["charge"] // 4, k["timer"] // 2], 1).astype("i4")
+            ok = ok[np.sort(np.unique(np.ascontiguousarray(key).view("V32").ravel(), return_index=True)[1])]
+            chosen = [ok[isle[contenders[ok]] == d][:self.keep] for d in range(D)]
             lost |= {d for d in range(D) if not len(chosen[d])}         # no chain of its island lives: it is given up
             if len(lost) == D:
                 return [(given[d].tobytes(), NONE) for d in range(D)]
-            chosen = np.concatenate(chosen).astype(int)
+            chosen = np.concatenate(chosen)
+            starts = marks[chosen]
+            chosen = contenders[chosen]
             report(chosen[:8])
-            rows, lead0, moved, origin, whose, starts = pads_of(chosen), top[chosen], shift_of(chosen), origin[heads["top_root"][chosen]], isle[chosen], k[chosen]
+            rows, lead0, moved, origin, whose = pads_of(chosen), top[chosen], shift_of(chosen), origin[heads["top_root"][chosen]], isle[chosen]
             if self.elite:
                 rows, lead0, moved, origin, whose = np.concatenate([given, rows]), np.append(np.zeros(D), lead0), np.append(np.zeros(D, int), moved), np.append(np.zeros(D, int), origin), np.append(np.arange(D), whose)
                 starts = np.concatenate([*(packed(k[base + self.move:base + self.move + 1]) for k in karts), starts])

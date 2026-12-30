@@ -291,10 +291,12 @@ KERNEL clone(ARGS, const int* from) {
     H[e.id] = h;
 }
 // the kart of a chain's best drive (TP) after `frames` frames of the stretch
-KERNEL advance(ARGS, const Mark* starts, int frames, Mark* to, u8* fine) {
-    const Rules R = *rules; ENV const Head h = H[e.id]; Kart k = open(get(starts, h.top_root), R.base);
-    for (int f = 0; f < frames && !k.dead; f++) step(W, k, ((const u32*)(TP + (size_t)(f >> 4) * R.chains + e.id))[f >> 2 & 3] >> (8 * (f & 3)) & 255);
-    fine[e.id] = !k.dead && h.top > LIVES; put(to, e.id, shut(k, I.ahead, 0));
+KERNEL advance(ARGS, const Mark* starts, int frames, const int* who, int count, Mark* to, u8* fine) {
+    const int at = THREAD_ID; if (at >= count) return;
+    const Rules R = *rules; const int id = who[at]; const Isle I = isles[id / R.per];
+    const Head h = H[id]; Kart k = open(get(starts, h.top_root), R.base);
+    for (int f = 0; f < frames && !k.dead; f++) step(W, k, ((const u32*)(TP + (size_t)(f >> 4) * R.chains + id))[f >> 2 & 3] >> (8 * (f & 3)) & 255);
+    fine[at] = !k.dead; put(to, at, shut(k, I.ahead, 0));
 }
 
 // where the kart is in every fourth frame of the best drives of the given chains, in quarters of a pixel: for the picture

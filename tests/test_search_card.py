@@ -59,3 +59,30 @@ def test_a_hidden_gain_is_found(tracks):  # noqa: F811
     (better, lead), = polisher.improve([pads], start=int(before[-2]) + 20, seconds=2, last=4)
     got = track.finish(track.drive(better))
     assert got is not None and got < end - .9 * (end - run.exact), (end, got, lead)
+
+
+@pytest.mark.card
+@pytest.mark.parametrize("map_", ["mc1", "rr"])
+def test_finish_suffixes_match_full_runs(tracks, map_):  # noqa: F811
+    run = load(RACES[map_])
+    track = tracks(map_, run.countdown)
+    rows = track.drive(run.buttons)
+    start = len(run.buttons) // 2
+    buttons = np.frombuffer(run.buttons[start:], "u1")
+    suffixes = np.stack([buttons, np.zeros_like(buttons)])
+    ends = track.finish_suffixes(rows[start], suffixes, run.laps)
+    assert start + ends[0] == pytest.approx(track.finish(rows, run.laps), abs=1e-9, rel=0)
+    assert np.isinf(ends[1])
+
+
+@pytest.mark.card
+def test_cell_winners_keep_the_best_score_and_first_tie(tracks):  # noqa: F811
+    track = tracks("mc1", STANDARD)
+    program = track.program("find.h")
+    xp = track.xp
+    keys = xp.asarray([11, 11, 11, 17, 17, 49], "u8")
+    children = xp.asarray([0, 2, 4, 1, 3, 5], "i4")
+    scores = xp.asarray([.1, -3, .3, -4, .3, .5], "f4")
+    winners = xp.empty(6, "i4")
+    program.call("cell_winners", 6, np.int32(6), keys, children, scores, winners)
+    assert winners.get().tolist() == [2, -1, -1, 1, -1, 5]

@@ -94,6 +94,11 @@ class Card:
             took = time.perf_counter() - began
         return took
 
+    def enqueue(self, name: str, count: int, *arguments, group: int = GROUP) -> None:
+        """Launch a kernel inside an existing work block, ordered with the surrounding array operations."""
+        kernel = self.program.get_function(name)
+        kernel(((int(count) + group - 1) // group,), (group,), arguments)
+
 
 def free() -> int:
     """Bytes that are free for us: what nobody uses, and what we hold but do not need now."""

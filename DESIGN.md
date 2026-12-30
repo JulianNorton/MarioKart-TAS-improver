@@ -122,7 +122,7 @@ Both files belong to the judge's version. Jobs that only the search needs are in
 | `GET /api/projects/<id>/runs/<run>/file`, `/movie`, `/path` | Run file, BizHawk movie, the way as numbers |
 | `GET`, `POST /api/projects/<id>/runs/<run>/video`; `GET .../video.mp4`; `POST .../video/show` | Videos of a run, with or without the controller and lap times: where they are, make one (a job), the file, show it in the Explorer |
 | `GET /api/projects/<id>/compare?a=&b=` | Time between two runs along the way |
-| `GET /api/projects/<id>/map.png`, `/lines`, `/log` | The bare map (1024 × 1024 pixels, the unit of all positions), the lines being tried now, what happened |
+| `GET /api/projects/<id>/map.png`, `/lines`, `/log` | The map with its Thwomps (1024 × 1024 pixels, the unit of all positions), the lines being tried now, what happened |
 | `GET /api/projects/<id>/potential` | Time left: the fastest tenths of a lap over all verified runs, against the best run. An estimate |
 | `GET /api/projects/<id>/shortcuts` | Places where a shorter way might exist, and what the search found there |
 | `GET /api/queue`, `POST /api/queue`, `/api/queue/items`, `/api/queue/items/<id>` | Projects that the search works through one after the other, each with its minutes (`queue.json` in the data folder) |

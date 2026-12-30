@@ -232,5 +232,21 @@ function showComparisonChart() {
   document.fonts.ready.then(draw);
 }
 
+function playSavedVideo(id) {
+  const video = document.getElementById(id);
+  if (!video) return;
+  video.scrollIntoView({block: "center"});
+  video.play();
+}
+
+document.addEventListener("click", (event) => {
+  const button = event.target.closest("[data-play-video]");
+  if (!button) return;
+  playSavedVideo(button.dataset.playVideo);
+});
+
+const asked = new URLSearchParams(location.search).get("play");
+if (asked === "with" || asked === "without") playSavedVideo(`video-${asked}`);
+
 startLiveUpdates();
 showComparisonChart();

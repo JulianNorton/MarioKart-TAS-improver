@@ -103,6 +103,17 @@ class Track:
         out = self.crossings(rows)
         return out[laps - 1] if len(out) >= laps else None
 
+    def finish_suffixes(self, start: np.ndarray, pads: np.ndarray, laps: int) -> np.ndarray:
+        """Replay each row of buttons from the same checkpoint, returning frames from there to finish."""
+        count, frames = pads.shape
+        xp = self.xp
+        out = xp.empty(count, "f8")
+        self.program("drive.h").call("finishes", count, np.int32(count), xp.asarray(start), xp.asarray(np.ascontiguousarray(pads)),
+                                     np.int32(frames), np.int32(LAP_1 + laps), out, group=32)
+        ends = out.get()
+        ends[ends < 0] = np.inf
+        return ends
+
 
 def steady(rows: np.ndarray) -> int:
     """The first frame from which on the kart drives after GO, so that the rules know all that it does."""

@@ -24,6 +24,20 @@ def track(vram: bytes, cgram: bytes) -> np.ndarray:
     return colours[shapes[tiles].transpose(0, 2, 1, 3).reshape(1024, 1024)]
 
 
+CLEAR, IN_THE_WAY = (185, 185, 185), (255, 0, 170)
+
+
+def thwomps(pixels: np.ndarray, places, colours) -> None:
+    """Draws squares of 8 by 8 pixels, the size in which a Thwomp can be touched, with a white and a black frame; one in the way gets a wide pink frame too. Neighbours keep their own square."""
+    for grow, frame in ((10, IN_THE_WAY), (4, (255, 255, 255)), (3, (0, 0, 0)), (0, None)):
+        for (x, y), colour in zip(places, colours):
+            if grow == 10 and colour != IN_THE_WAY:
+                continue
+            pixels[max(y - 4 - grow, 0):y + 4 + grow, max(x - 4 - grow, 0):x + 4 + grow] = frame or (0, 0, 0)
+            if frame is None:
+                pixels[max(y - 3, 0):y + 3, max(x - 3, 0):x + 3] = colour
+
+
 def read_png(data: bytes) -> np.ndarray:
     """The other way round, for the pictures that png() wrote (8 bit colour, no filters): [y][x][red, green, blue]."""
     at, size, body = 8, None, []

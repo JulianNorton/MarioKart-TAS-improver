@@ -208,3 +208,21 @@ def test_a_race_start_is_checked_before_it_is_kept(tmp_path, monkeypatch):
     with pytest.raises(emulator.EmulatorError, match="differently each time"):
         checked.Checked().start(way)
     assert len(made) == checked.TRIES and not any(f.exists() for f in made)
+
+
+def test_thwomps_on_the_map():
+    import numpy as np
+    from kartsearch.core import maps, picture
+    from kartsearch.app import thwomps
+    from kartsearch.engine import world
+    rom, at = bytearray(1 << 19), world.OBSTACLE_LIST + 64 * maps.MAPS["rr"].number
+    for i, (x, y) in enumerate([(604, 60), (852, 668)]):
+        rom[at + 2 * i:at + 2 * i + 2] = (y // 8 * 128 + x // 8).to_bytes(2, "little")
+    assert thwomps.places(bytes(rom), "rr")[:2] == [(604, 60), (852, 668)] and thwomps.places(bytes(rom), "mc1") == []
+    way = np.array([[600, 60], [608, 60], [601, 57], [600.99, 60], [608.9, 64.9], [609, 60], [604, 56.9]])        # as in kart.h: 4 pixels before is outside, 4 after is inside
+    through = lambda k, crossings: thwomps.laps_through((604, 60), way[k:k + 1], crossings)
+    assert [bool(through(k, [-2.0, -1.0, 9.0])) for k in range(7)] == [False, True, True, False, True, False, False]
+    assert through(1, [-1.0, 9.0]) == [2] and through(1, [5.0, 9.0]) == []        # in lap 1 they hang still
+    pixels = np.zeros((1024, 1024, 3), "u1")
+    picture.thwomps(pixels, [(604, 60), (604, 52)], [picture.CLEAR, picture.IN_THE_WAY])
+    assert tuple(pixels[60, 604]) == picture.CLEAR and tuple(pixels[52, 604]) == picture.IN_THE_WAY and tuple(pixels[56, 604]) == (0, 0, 0)
